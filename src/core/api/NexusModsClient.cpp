@@ -109,9 +109,9 @@ void NexusModsClient::getModFiles(const QString &modId) {
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
                 clearApiKey();
-                fail(QStringLiteral("Invalid API key. Please authenticate again."));
+                emit modFilesFailed(modId, QStringLiteral("Invalid API key. Please authenticate again."));
             } else {
-                fail(formatNetworkError(QStringLiteral("Failed to fetch mod files"), reply, body));
+                emit modFilesFailed(modId, formatNetworkError(QStringLiteral("Failed to fetch mod files"), reply, body));
             }
             reply->deleteLater();
             return;
@@ -119,7 +119,7 @@ void NexusModsClient::getModFiles(const QString &modId) {
 
         QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject()) {
-            fail(QStringLiteral("Invalid response format from Nexus Mods API"));
+            emit modFilesFailed(modId, QStringLiteral("Invalid response format from Nexus Mods API"));
             reply->deleteLater();
             return;
         }

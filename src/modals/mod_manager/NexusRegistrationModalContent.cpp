@@ -35,6 +35,11 @@ NexusRegistrationModalContent::NexusRegistrationModalContent(NexusModsClient *cl
     connect(m_client, &NexusModsClient::modInfoReceived, this, &NexusRegistrationModalContent::onModInfoReceived);
     connect(m_client, &NexusModsClient::modFilesReceived, this, &NexusRegistrationModalContent::onModFilesReceived);
     connect(m_client, &NexusModsClient::errorOccurred, this, &NexusRegistrationModalContent::onError);
+    connect(m_client, &NexusModsClient::modFilesFailed, this, [this](const QString &modId, const QString &error) {
+        if (modId == m_currentModId) {
+            onError(error);
+        }
+    });
 
     connect(m_auth, &NexusModsAuth::authenticationStarted, this, &NexusRegistrationModalContent::onAuthStarted, Qt::UniqueConnection);
     connect(m_auth, &NexusModsAuth::authenticationComplete, this, &NexusRegistrationModalContent::onAuthComplete, Qt::UniqueConnection);

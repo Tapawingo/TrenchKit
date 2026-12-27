@@ -62,7 +62,7 @@ signals:
      */
     void modFilesReceived(QString modId, QList<NexusFileInfo> files);
     /**
-     * @brief Emitted together with @c errorOccurred() when @c getModFiles() fails.
+     * @brief Emitted instead of @c errorOccurred() when @c getModFiles() fails, so only its caller reacts.
      */
     void modFilesFailed(QString modId, QString message);
     /**

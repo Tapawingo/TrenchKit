@@ -122,9 +122,9 @@ void ItchClient::getGameUploads(const QString &gameId) {
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401 || httpStatus == 403) {
                 clearApiKey();
-                fail(QStringLiteral("Invalid API key. Please authenticate again."));
+                emit uploadsFailed(gameId, QStringLiteral("Invalid API key. Please authenticate again."));
             } else {
-                fail(formatNetworkError(QStringLiteral("Failed to fetch uploads"), reply, body));
+                emit uploadsFailed(gameId, formatNetworkError(QStringLiteral("Failed to fetch uploads"), reply, body));
             }
             reply->deleteLater();
             return;
@@ -132,7 +132,7 @@ void ItchClient::getGameUploads(const QString &gameId) {
 
         QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject()) {
-            fail(QStringLiteral("Invalid response format from itch.io"));
+            emit uploadsFailed(gameId, QStringLiteral("Invalid response format from itch.io"));
             reply->deleteLater();
             return;
         }

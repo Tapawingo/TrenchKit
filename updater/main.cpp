@@ -311,14 +311,20 @@ int main(int argc, char **argv) {
 
     appendLog(logDir, "Replacing app files.");
     const auto log = [&logDir](const std::string &message) { appendLog(logDir, message); };
-    if (!AppFileSwap::replaceAppFiles(args.appDir, args.newDir, log)) {
+    const AppFileSwap::Result result = AppFileSwap::replaceAppFiles(args.appDir, args.newDir, log);
+    if (result != AppFileSwap::Result::Installed) {
         logAndStderr(logDir, "Failed to replace the app files.");
+        std::string message = "The update could not be installed, so TrenchKit was not changed.\n"
+                              "Close every TrenchKit window and try again.";
+        if (result == AppFileSwap::Result::Broken) {
+            message = "The update failed and some old files could not be put back.\n"
+                      "Please reinstall TrenchKit. The old files are in the folder "
+                      + std::string(AppFileSwap::BackupDirName) + " next to the app.";
+        }
 #if defined(_WIN32)
-        showErrorDialog(resolvedLog, L"The update could not be installed, so TrenchKit was not changed.\n"
-                                     L"Close every TrenchKit window and try again.");
+        showErrorDialog(resolvedLog, fs::path(message).wstring());
 #else
-        showErrorDialog(resolvedLog, "The update could not be installed, so TrenchKit was not changed.\n"
-                                     "Close every TrenchKit window and try again.");
+        showErrorDialog(resolvedLog, message);
 #endif
         return 1;
     }

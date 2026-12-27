@@ -42,6 +42,11 @@ ItchDownloadModalContent::ItchDownloadModalContent(ItchClient *client,
     connect(m_client, &ItchClient::downloadProgress, this, &ItchDownloadModalContent::onDownloadProgress);
     connect(m_client, &ItchClient::downloadFinished, this, &ItchDownloadModalContent::onDownloadFinished);
     connect(m_client, &ItchClient::errorOccurred, this, &ItchDownloadModalContent::onError);
+    connect(m_client, &ItchClient::uploadsFailed, this, [this](const QString &gameId, const QString &error) {
+        if (gameId == m_currentGameId) {
+            onError(error);
+        }
+    });
 }
 
 void ItchDownloadModalContent::setupUi() {

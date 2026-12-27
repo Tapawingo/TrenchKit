@@ -36,6 +36,11 @@ ItchRegistrationModalContent::ItchRegistrationModalContent(ItchClient *client,
     connect(m_client, &ItchClient::gameIdReceived, this, &ItchRegistrationModalContent::onGameInfoReceived);
     connect(m_client, &ItchClient::uploadsReceived, this, &ItchRegistrationModalContent::onUploadsReceived);
     connect(m_client, &ItchClient::errorOccurred, this, &ItchRegistrationModalContent::onError);
+    connect(m_client, &ItchClient::uploadsFailed, this, [this](const QString &gameId, const QString &error) {
+        if (gameId == m_currentGameId) {
+            onError(error);
+        }
+    });
 }
 
 void ItchRegistrationModalContent::setupUi() {

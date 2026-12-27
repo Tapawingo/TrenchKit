@@ -42,6 +42,11 @@ NexusDownloadModalContent::NexusDownloadModalContent(NexusModsClient *client,
     connect(m_client, &NexusModsClient::downloadProgress, this, &NexusDownloadModalContent::onDownloadProgress);
     connect(m_client, &NexusModsClient::downloadFinished, this, &NexusDownloadModalContent::onDownloadFinished);
     connect(m_client, &NexusModsClient::errorOccurred, this, &NexusDownloadModalContent::onError);
+    connect(m_client, &NexusModsClient::modFilesFailed, this, [this](const QString &modId, const QString &error) {
+        if (modId == m_currentModId) {
+            onError(error);
+        }
+    });
 
     connect(m_auth, &NexusModsAuth::authenticationStarted, this, &NexusDownloadModalContent::onAuthStarted, Qt::UniqueConnection);
     connect(m_auth, &NexusModsAuth::authenticationComplete, this, &NexusDownloadModalContent::onAuthComplete, Qt::UniqueConnection);

@@ -11,10 +11,10 @@
 #include <QWidget>
 #include <QString>
 #include <QStringList>
-#include <QElapsedTimer>
 #include <QPointer>
 #include <QEvent>
 #include <functional>
+#include <optional>
 
 class QAction;
 class QToolButton;
@@ -74,7 +74,8 @@ private:
     void restoreMods(const QStringList &modIds, std::function<void(int)> onDone);
     void cancelWaitingForGameStart();
     void startGamePolling();
-    bool isGameRunning() const;
+    /// Empty if the running programs could not be read.
+    std::optional<bool> isGameRunning() const;
 
     ModManager *m_modManager = nullptr;
     ModalManager *m_modalManager = nullptr;
@@ -82,7 +83,6 @@ private:
     qint64 m_gamePid = 0;
     QStringList m_modsToRestore;
     QTimer *m_gamePollTimer = nullptr;
-    QElapsedTimer m_launchTimer;
     bool m_waitingForGameStart = false;
     bool m_waitingForGameExit = false;
     QPointer<MessageModal> m_waitingModal;

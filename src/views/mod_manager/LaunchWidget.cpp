@@ -15,11 +15,10 @@
 #include <QDir>
 #include <QFile>
 #include <QTimer>
-#include <QSettings>
-
-namespace {
-const QString kPendingRestoreKey = QStringLiteral("launcher/modsToRestore");
-}
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
 
 LaunchWidget::LaunchWidget(QWidget *parent)
     : QWidget(parent)
@@ -155,10 +154,9 @@ void LaunchWidget::onLaunchWithoutMods() {
 
     auto launchGame = [this, exePath, enabledModIds]() {
         if (!enabledModIds.isEmpty()) {
-            m_modsToRestore += enabledModIds;
-            m_modsToRestore.removeDuplicates();
+            m_modsToRestore = m_modManager->pendingRestore() + enabledModIds;
             // Kept on disk too: TrenchKit may be closed before the game is.
-            QSettings("TrenchKit", "FoxholeModManager").setValue(kPendingRestoreKey, m_modsToRestore);
+            m_modManager->setPendingRestore(m_modsToRestore);
             for (const QString &modId : enabledModIds) {
                 m_modManager->disableMod(modId);
             }
@@ -166,7 +164,6 @@ void LaunchWidget::onLaunchWithoutMods() {
 
 #ifdef Q_OS_LINUX
         QDesktopServices::openUrl(QUrl(QStringLiteral("steam://run/%1").arg(FoxholeDetector::FOXHOLE_APP_ID)));
-        m_launchTimer.start();
         emit gameLaunched(false);
 #else
         // Detached, so closing TrenchKit does not end the game.
@@ -177,7 +174,6 @@ void LaunchWidget::onLaunchWithoutMods() {
             m_modsToRestore.clear();
             restoreMods(modIds, {});
         } else {
-            m_launchTimer.start();
             m_waitingForGameStart = false;
             m_waitingForGameExit = false;
             emit gameLaunched(false);
@@ -233,15 +229,8 @@ void LaunchWidget::resumePendingRestore() {
         return;
     }
 
-    QSettings settings("TrenchKit", "FoxholeModManager");
-    for (const QString &modId : settings.value(kPendingRestoreKey).toStringList()) {
-        const ModInfo mod = m_modManager->getMod(modId);
-        if (!mod.id.isEmpty() && !mod.enabled) {
-            m_modsToRestore.append(modId);
-        }
-    }
+    m_modsToRestore = m_modManager->pendingRestore();
     if (m_modsToRestore.isEmpty()) {
-        settings.remove(kPendingRestoreKey);
         return;
     }
 
@@ -294,10 +283,13 @@ void LaunchWidget::onGamePollTimeout() {
         return;
     }
 
-    const bool running = isGameRunning();
+    const std::optional<bool> running = isGameRunning();
+    if (!running) {
+        return; // Unknown; mods must not come back while the game may still be open.
+    }
 
     if (m_waitingForGameStart) {
-        if (running) {
+        if (*running) {
             m_waitingForGameStart = false;
             m_waitingForGameExit = true;
             if (m_waitingModal) {
@@ -310,7 +302,7 @@ void LaunchWidget::onGamePollTimeout() {
     }
 
     if (m_waitingForGameExit) {
-        if (!running) {
+        if (!*running) {
             m_gamePollTimer->stop();
             restoreDisabledMods();
         }
@@ -350,10 +342,9 @@ void LaunchWidget::restoreMods(const QStringList &modIds, std::function<void(int
 
     ModEnableProgress::run(m_modManager, m_modalManager, static_cast<int>(modIds.size()), tr("Restoring mods..."),
         [this, modIds, onDone](ModEnableProgress::Done done) {
-        return m_modManager->setModsEnabledAsync(modIds, true, this,
+        return m_modManager->restorePendingAsync(modIds, this,
             [modIds, onDone, done](const ModManager::EnableOutcome &outcome) {
             done();
-            QSettings("TrenchKit", "FoxholeModManager").remove(kPendingRestoreKey);
             if (onDone) {
                 onDone(outcome.ok() ? static_cast<int>(modIds.size()) : outcome.enabled);
             }
@@ -380,7 +371,7 @@ void LaunchWidget::cancelWaitingForGameStart() {
     restoreDisabledMods();
 }
 
-bool LaunchWidget::isGameRunning() const {
+std::optional<bool> LaunchWidget::isGameRunning() const {
 #if defined(Q_OS_WIN)
     const QStringList exeNames = {
         QStringLiteral("War-Win64-Shipping.exe"),
@@ -388,20 +379,18 @@ bool LaunchWidget::isGameRunning() const {
         QStringLiteral("War.exe")
     };
 
-    for (const QString &exe : exeNames) {
-        QProcess tasklist;
-        tasklist.start(QStringLiteral("tasklist"),
-                       QStringList() << QStringLiteral("/FI")
-                                     << QStringLiteral("IMAGENAME eq %1").arg(exe));
-        if (!tasklist.waitForFinished(1000)) {
-            continue;
-        }
-        const QString output = QString::fromUtf8(tasklist.readAllStandardOutput());
-        if (output.contains(exe, Qt::CaseInsensitive)) {
-            return true;
-        }
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return std::nullopt;
     }
-    return false;
+    bool running = false;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && !running; more = Process32NextW(snapshot, &entry)) {
+        running = exeNames.contains(QString::fromWCharArray(entry.szExeFile), Qt::CaseInsensitive);
+    }
+    CloseHandle(snapshot);
+    return running;
 #else
     const QStringList procNames = {
         QStringLiteral("FoxholeClient-Win64-Shipping"),
@@ -411,7 +400,13 @@ bool LaunchWidget::isGameRunning() const {
     for (const QString &name : procNames) {
         QProcess pgrep;
         pgrep.start(QStringLiteral("pgrep"), QStringList() << QStringLiteral("-f") << name);
-        if (pgrep.waitForFinished(1000) && pgrep.exitCode() == 0)
+        if (!pgrep.waitForFinished(1000)) {
+            if (pgrep.error() == QProcess::FailedToStart) {
+                return false; // Not installed: waiting would never end.
+            }
+            return std::nullopt;
+        }
+        if (pgrep.exitCode() == 0)
             return true;
     }
     return false;

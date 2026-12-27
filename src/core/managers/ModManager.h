@@ -150,7 +150,8 @@ public:
     /**
      * @brief Replaces the mod list and stored paks with those in @p backupDir and updates the game folder.
      *
-     * Nothing changes if the backup is unreadable or a current mod cannot be disabled.
+     * Nothing changes if the backup is unreadable or a current mod cannot be disabled. If a stored pak
+     * cannot be replaced, the list stays and its mods are enabled again, but earlier paks are the backup's.
      * @returns false after emitting @c errorOccurred on failure.
      */
     bool restoreBackup(const QString &backupDir, int *restoredPaks);
@@ -184,6 +185,17 @@ public:
      * @returns A token that stops the job after the pak being copied; finished mods stay enabled.
      */
     CancelTokenPtr setModsEnabledAsync(const QStringList &modIds, bool enabled, QObject *context,
+                                       std::function<void(const EnableOutcome &)> onFinished);
+
+    /**
+     * @brief Mods that "Launch without mods" disabled and that are still disabled; survives a restart.
+     */
+    QStringList pendingRestore() const;
+    void setPendingRestore(const QStringList &modIds);
+    /**
+     * @brief Enables @p modIds like @c setModsEnabledAsync(); forgets the pending list unless a mod failed.
+     */
+    CancelTokenPtr restorePendingAsync(const QStringList &modIds, QObject *context,
                                        std::function<void(const EnableOutcome &)> onFinished);
 
     /**
@@ -303,7 +315,7 @@ private:
     QString getMetadataFilePath() const;
     QString damagedListMessage() const;
     bool copyModToPaks(const ModInfo &mod);
-    /// Copies the pak on the calling thread. Only the synchronous replaceMod() may use it.
+    /// Copies the pak on the calling thread. Only replaceMod() and a failed restoreBackup() may use it.
     bool enableModBlocking(const QString &modId);
     bool removeModFromPaks(const ModInfo &mod);
     void sortModsByPriority();

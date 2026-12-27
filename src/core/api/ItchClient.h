@@ -59,7 +59,7 @@ signals:
      */
     void uploadsReceived(QString gameId, QList<ItchUploadInfo> uploads);
     /**
-     * @brief Emitted together with @c errorOccurred() when @c getGameUploads() fails.
+     * @brief Emitted instead of @c errorOccurred() when @c getGameUploads() fails, so only its caller reacts.
      */
     void uploadsFailed(QString gameId, QString message);
     /**

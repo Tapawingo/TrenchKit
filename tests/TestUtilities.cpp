@@ -10,6 +10,8 @@
 #include "core/utils/Rar5StoredCrc.h"
 #include "core/utils/UpdateArchiveExtractor.h"
 #include "core/utils/UpdateCleanup.h"
+#include "core/services/ItchModUpdateService.h"
+#include "core/services/ModUpdateService.h"
 #include "core/services/UpdaterService.h"
 #include "core/utils/NexusUrlParser.h"
 
@@ -19,6 +21,8 @@
 #include <QProcess>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QNetworkProxy>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -1419,11 +1423,105 @@ private slots:
         QVERIFY(!lib.manager.removeMod(id));
         QVERIFY(lib.manager.getMod(id).enabled);
         QVERIFY(QFile::exists(lib.storage.filePath("A.pak")));
+
+        // The same for a restore: the mod that could be disabled comes back on.
+        const QString other = lib.addMod("B", validPakBytes());
+        QVERIFY(lib.enableNow(other));
+        const QString backup = lib.work.filePath("backup");
+        int count = 0;
+        QVERIFY(lib.manager.createBackup(backup, &count));
+        QVERIFY(!lib.manager.restoreBackup(backup, &count));
+        QVERIFY(lib.manager.getMod(id).enabled && lib.manager.getMod(other).enabled);
+        QCOMPARE(lib.paksFiles().size(), 2);
+        QVERIFY(lib.manager.removeMod(other));
+
         inUse.close();
         QVERIFY(lib.manager.removeMod(id));
         QVERIFY(lib.paksFiles().isEmpty());
     }
 #endif
+
+    void testPendingRestoreSurvivesARestartAndAFailure() {
+        ModLibrary lib;
+        const QString a = lib.addMod("A", validPakBytes());
+        const QString b = lib.addMod("B", validPakBytes());
+        lib.manager.setPendingRestore({a, b, "removed-mod"});
+
+        ModManager next;
+        next.setModsStoragePath(lib.storage.path());
+        next.setInstallPath(lib.install.path());
+        QVERIFY(next.loadMods());
+        QCOMPARE(next.pendingRestore(), QStringList({a, b}));
+
+        const auto restore = [&next]() {
+            bool done = false;
+            next.restorePendingAsync(next.pendingRestore(), &next, [&](const ModManager::EnableOutcome &) { done = true; });
+            return QTest::qWaitFor([&]() { return done; }, 10000);
+        };
+        const QString pak = lib.storage.filePath("B.pak");
+        QVERIFY(QFile::rename(pak, pak + ".away"));
+        QVERIFY(restore());
+        QVERIFY(next.getMod(a).enabled);
+        QCOMPARE(next.pendingRestore(), QStringList{b});
+
+        QVERIFY(QFile::rename(pak + ".away", pak));
+        QVERIFY(restore());
+        QVERIFY(next.getMod(b).enabled);
+        QVERIFY(next.disableAllMods());
+        QVERIFY(next.pendingRestore().isEmpty()); // Turning mods off by hand must not bring them back later.
+    }
+
+    void testUpdateChecksIgnoreOtherModsAndSurviveErrors() {
+        // Requests go to a proxy that never answers, so nothing leaves this computer; replies are emitted by hand.
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        QNetworkProxy::setApplicationProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", silent.serverPort()));
+        const auto resetProxy = qScopeGuard([]() { QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy); });
+
+        ModLibrary lib;
+        for (const QString &id : {QStringLiteral("1"), QStringLiteral("2")}) {
+            const QString pak = lib.work.filePath(id + ".pak");
+            QVERIFY(writeAll(pak, validPakBytes()));
+            QVERIFY(lib.manager.addMod(pak, {.nexusModId = id, .nexusFileId = "10", .version = "1.0"}));
+        }
+        NexusFileInfo file;
+        file.id = "20";
+        file.version = "2.0";
+        file.categoryName = "MAIN";
+        file.uploadedTime = QDateTime::currentDateTime();
+
+        NexusModsClient nexus;
+        ModUpdateService service(&lib.manager, &nexus);
+        int current = 0;
+        int found = -1;
+        connect(&service, &ModUpdateService::checkProgress, this, [&](int index, int) { current = index; });
+        connect(&service, &ModUpdateService::checkComplete, this, [&](int updates) { found = updates; });
+        service.checkAllModsForUpdates();
+        emit nexus.modFilesReceived("2", {file}); // A dialog's reply while mod 1 is being checked.
+        emit nexus.modFilesFailed("2", "error");
+        QTest::qWait(700);
+        QCOMPARE(current, 1);
+        emit nexus.modFilesFailed("1", "error");
+        QTRY_COMPARE_WITH_TIMEOUT(current, 2, 3000);
+        emit nexus.modFilesReceived("2", {file});
+        QTRY_COMPARE_WITH_TIMEOUT(found, 1, 3000);
+        QVERIFY(service.hasUpdate(lib.manager.getMods().last().id));
+
+        ModLibrary itchLib;
+        const QString pak = itchLib.work.filePath("itch.pak");
+        QVERIFY(writeAll(pak, validPakBytes()));
+        QVERIFY(itchLib.manager.addMod(pak, {.itchGameId = "5"}));
+        ItchClient itch;
+        ItchModUpdateService itchService(&itchLib.manager, &itch);
+        found = -1;
+        connect(&itchService, &ItchModUpdateService::checkComplete, this, [&](int updates) { found = updates; });
+        itchService.checkAllModsForUpdates();
+        emit itch.uploadsFailed("6", "error");
+        QTest::qWait(700);
+        QCOMPARE(found, -1);
+        emit itch.uploadsFailed("5", "error");
+        QTRY_COMPARE_WITH_TIMEOUT(found, 0, 3000);
+    }
 
     void testCancellingADownload() {
         // Sends part of a file and then nothing, so the download is still running when it is cancelled.
@@ -1494,19 +1592,26 @@ private slots:
         const QString blocker = dir.filePath("new/broken");
         QVERIFY(QFile::link(dir.filePath("missing"), blocker));
 #endif
-        QVERIFY(!AppFileSwap::replaceAppFiles(app, next, log, 1));
+        QVERIFY(AppFileSwap::replaceAppFiles(app, next, log, 1) == AppFileSwap::Result::KeptOld);
         QCOMPARE(readAll(dir.filePath("app/a.txt")), QByteArray("old"));
         QCOMPARE(readAll(dir.filePath("app/lib/x.txt")), QByteArray("old"));
         QCOMPARE(readAll(dir.filePath("app/lib/gone.txt")), QByteArray("old"));
         QCOMPARE(readAll(dir.filePath("app/z.txt")), QByteArray("old"));
         QVERIFY(!fs::exists(app / AppFileSwap::BackupDirName));
 
+        // Cut off while copying a.txt: the backup has the only good copy, and the next try fails as well.
+        QVERIFY(write("app/.update-backup/a.txt", "old") && write("app/.update-in-progress", "")
+                && write("app/a.txt", "half"));
+        QVERIFY(AppFileSwap::replaceAppFiles(app, next, log, 1) == AppFileSwap::Result::KeptOld);
+        QCOMPARE(readAll(dir.filePath("app/a.txt")), QByteArray("old"));
+        QVERIFY(!fs::exists(app / AppFileSwap::InProgressName));
+
 #ifdef Q_OS_WIN
         blocker.close();
 #else
         QVERIFY(QFile::remove(blocker));
 #endif
-        QVERIFY(AppFileSwap::replaceAppFiles(app, next, log, 1));
+        QVERIFY(AppFileSwap::replaceAppFiles(app, next, log, 1) == AppFileSwap::Result::Installed);
         QCOMPARE(readAll(dir.filePath("app/a.txt")), QByteArray("new"));
         QCOMPARE(readAll(dir.filePath("app/lib/x.txt")), QByteArray("new"));
         QCOMPARE(readAll(dir.filePath("app/z.txt")), QByteArray("new"));

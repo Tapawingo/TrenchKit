@@ -22,6 +22,8 @@
 
 namespace {
 
+constexpr const char *kPendingRestoreFile = "restore_after_game.json";
+
 /// Removes the temporary copies an interrupted run left behind (a killed app cannot clean up after itself).
 void removeStaleParts(const QString &dir, const QString &pattern) {
     if (dir.isEmpty()) {
@@ -1828,6 +1830,46 @@ void ModManager::syncEnabledModsWithPaks() {
     saveMods();
 }
 
+QStringList ModManager::pendingRestore() const {
+    QStringList modIds;
+    QFile file(m_modsStoragePath + "/" + kPendingRestoreFile);
+    if (file.open(QIODevice::ReadOnly)) {
+        for (const QJsonValue &value : QJsonDocument::fromJson(file.readAll()).array()) {
+            const ModInfo mod = getMod(value.toString());
+            if (!mod.id.isEmpty() && !mod.enabled) {
+                modIds.append(mod.id);
+            }
+        }
+    }
+    return modIds;
+}
+
+void ModManager::setPendingRestore(const QStringList &modIds) {
+    const QString path = m_modsStoragePath + "/" + kPendingRestoreFile;
+    if (modIds.isEmpty()) {
+        QFile::remove(path);
+        return;
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)
+        || file.write(QJsonDocument(QJsonArray::fromStringList(modIds)).toJson()) < 0 || !file.commit()) {
+        qWarning() << "Failed to save the mods to restore:" << file.errorString();
+    }
+}
+
+CancelTokenPtr ModManager::restorePendingAsync(const QStringList &modIds, QObject *context,
+                                               std::function<void(const EnableOutcome &)> onFinished) {
+    QPointer<ModManager> self(this);
+    return setModsEnabledAsync(modIds, true, context,
+        [self, onFinished = std::move(onFinished)](const EnableOutcome &outcome) {
+        // After a failure the list stays, so the next start tries the missing ones again.
+        if (self && (outcome.ok() || outcome.cancelled)) {
+            self->setPendingRestore({});
+        }
+        onFinished(outcome);
+    });
+}
+
 bool ModManager::createBackup(const QString &backupDir, int *copiedPaks) {
     const auto fail = [&](const QString &reason) {
         QDir(backupDir).removeRecursively(); // A partial backup must not be offered for restoring.
@@ -1888,15 +1930,28 @@ bool ModManager::restoreBackup(const QString &backupDir, int *restoredPaks) {
         }
     }
 
+    QStringList enabledIds;
+    for (const ModInfo &mod : getMods()) {
+        if (mod.enabled) {
+            enabledIds.append(mod.id);
+        }
+    }
+    const auto failAndReenable = [&](const QString &reason) {
+        for (const QString &id : std::as_const(enabledIds)) {
+            enableModBlocking(id);
+        }
+        return fail(reason);
+    };
+
     // The restored list does not know today's paks, so they have to leave the game folder first.
     if (!disableAllMods()) {
-        return fail(tr("not every mod could be disabled. Close Foxhole and try again."));
+        return failAndReenable(tr("not every mod could be disabled. Close Foxhole and try again."));
     }
 
     for (const QString &name : std::as_const(names)) {
         const QString target = m_modsStoragePath + "/" + name;
         if ((QFile::exists(target) && !QFile::remove(target)) || !QFile::rename(stagedPath(name), target)) {
-            return fail(name);
+            return failAndReenable(name);
         }
     }
 

@@ -72,6 +72,11 @@ void BrowseModsWidget::setServices(NexusModsClient *nexusClient, ItchClient *itc
     connect(m_itchClient, &ItchClient::gameIdReceived, this, &BrowseModsWidget::onItchGameIdReceived);
     connect(m_itchClient, &ItchClient::uploadsReceived, this, &BrowseModsWidget::onItchUploadsReceived);
     connect(m_itchClient, &ItchClient::errorOccurred, this, &BrowseModsWidget::onItchError);
+    connect(m_itchClient, &ItchClient::uploadsFailed, this, [this](const QString &gameId, const QString &error) {
+        if (gameId == m_pendingItchGameId) {
+            onItchError(error);
+        }
+    });
 }
 
 void BrowseModsWidget::ensureBrowser() {

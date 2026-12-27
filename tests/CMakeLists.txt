@@ -24,6 +24,10 @@ qt_add_executable(tests_utilities
   ${CMAKE_SOURCE_DIR}/src/core/api/NexusModsClient.cpp
   ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.h
   ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModUpdateService.h
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModUpdateService.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/services/ItchModUpdateService.h
+  ${CMAKE_SOURCE_DIR}/src/core/services/ItchModUpdateService.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateArchiveExtractor.h
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateArchiveExtractor.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateCleanup.h
