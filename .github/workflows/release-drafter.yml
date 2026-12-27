@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+# One run at a time: expanding a draft that another run already expanded would repeat its lines.
+concurrency: release-drafter
+
 permissions:
   contents: read
 
