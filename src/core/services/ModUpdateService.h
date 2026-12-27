@@ -68,11 +68,13 @@ signals:
     void errorOccurred(QString message);
 
 private slots:
-    void onModFilesReceived(const QList<NexusFileInfo> &files);
-    void onError(const QString &error);
+    void onModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files);
+    void onError(const QString &modId, const QString &error);
 
 private:
     void processNextMod();
+    /// Dialogs share the client, so replies for other ids arrive here too.
+    bool isCurrentRequest(const QString &modId) const;
     bool isUpdateAvailable(const QString &currentVersion, const QString &availableVersion) const;
     void findLatestVersion(const QList<NexusFileInfo> &files, const QString &currentFileId,
                           QString &latestVersion, QString &latestFileId, QDateTime &latestDate,

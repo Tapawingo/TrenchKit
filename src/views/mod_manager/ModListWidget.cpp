@@ -672,7 +672,8 @@ static QStringList applyMoveDown(const QStringList &order, const QList<int> &sel
 }
 
 void ModListWidget::onMoveUpClicked() {
-    if (!m_modManager) return;
+    // A search shows only part of the list, so its rows are not load-order positions.
+    if (!m_modManager || isFilterActive()) return;
 
     QList<int> rows = getSelectedRows();
     if (rows.isEmpty() || rows.first() <= 0) return;
@@ -693,7 +694,8 @@ void ModListWidget::onMoveUpClicked() {
 }
 
 void ModListWidget::onMoveDownClicked() {
-    if (!m_modManager) return;
+    // A search shows only part of the list, so its rows are not load-order positions.
+    if (!m_modManager || isFilterActive()) return;
 
     QList<int> rows = getSelectedRows();
     if (rows.isEmpty() || rows.last() >= m_modList->count() - 1) return;

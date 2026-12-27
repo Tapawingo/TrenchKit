@@ -335,7 +335,11 @@ void ItchDownloadModalContent::onGameIdReceived(const QString &gameId, const QSt
     m_client->getGameUploads(gameId);
 }
 
-void ItchDownloadModalContent::onUploadsReceived(const QList<ItchUploadInfo> &uploads) {
+void ItchDownloadModalContent::onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads) {
+    if (gameId != m_currentGameId) {
+        return;
+    }
+
     if (uploads.isEmpty()) {
         MessageModal::warning(m_modalManager, tr("No Files"), tr("No files available for this game."));
         showInputPage();

@@ -49,7 +49,7 @@ private slots:
     void onAuthComplete(const QString &apiKey);
     void onAuthFailed(const QString &error);
     void onGameInfoReceived(const QString &gameId, const QString &title, const QString &author);
-    void onUploadsReceived(const QList<ItchUploadInfo> &uploads);
+    void onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads);
     void onError(const QString &error);
 
 private:

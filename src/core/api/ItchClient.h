@@ -57,7 +57,11 @@ signals:
     /**
      * @brief Emitted after @c getGameUploads() with the full upload list.
      */
-    void uploadsReceived(QList<ItchUploadInfo> uploads);
+    void uploadsReceived(QString gameId, QList<ItchUploadInfo> uploads);
+    /**
+     * @brief Emitted together with @c errorOccurred() when @c getGameUploads() fails.
+     */
+    void uploadsFailed(QString gameId, QString message);
     /**
      * @brief Emitted after @c getDownloadLink() with the CDN URL.
      */
@@ -79,7 +83,6 @@ private:
 
     QNetworkAccessManager m_nam;
     QPointer<QNetworkReply> m_gameIdReply;
-    QPointer<QNetworkReply> m_uploadsReply;
     QPointer<QNetworkReply> m_linkReply;
     QPointer<QNetworkReply> m_downloadReply;
 

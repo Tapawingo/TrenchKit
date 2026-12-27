@@ -2,7 +2,6 @@
 #include "core/managers/ModManager.h"
 #include "core/api/ItchClient.h"
 #include "core/models/ItchUploadInfo.h"
-#include <QRegularExpression>
 #include <QDebug>
 #include <algorithm>
 
@@ -23,7 +22,7 @@ ItchModUpdateService::ItchModUpdateService(ModManager *modManager,
 
     connect(m_itchClient, &ItchClient::uploadsReceived,
             this, &ItchModUpdateService::onUploadsReceived);
-    connect(m_itchClient, &ItchClient::errorOccurred,
+    connect(m_itchClient, &ItchClient::uploadsFailed,
             this, &ItchModUpdateService::onError);
 }
 
@@ -118,8 +117,13 @@ void ItchModUpdateService::processNextMod() {
     m_itchClient->getGameUploads(mod.itchGameId);
 }
 
-void ItchModUpdateService::onUploadsReceived(const QList<ItchUploadInfo> &uploads) {
-    if (!m_isChecking || m_currentModIndex >= m_modsToCheck.size()) {
+bool ItchModUpdateService::isCurrentRequest(const QString &gameId) const {
+    return m_isChecking && m_currentModIndex < m_modsToCheck.size()
+        && m_modsToCheck[m_currentModIndex].itchGameId == gameId;
+}
+
+void ItchModUpdateService::onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads) {
+    if (!isCurrentRequest(gameId)) {
         return;
     }
 
@@ -140,16 +144,23 @@ void ItchModUpdateService::onUploadsReceived(const QList<ItchUploadInfo> &upload
     m_rateLimitTimer.start(RATE_LIMIT_DELAY_MS);
 }
 
-void ItchModUpdateService::onError(const QString &error) {
-    if (!m_isChecking) {
+void ItchModUpdateService::onError(const QString &gameId, const QString &error) {
+    if (!isCurrentRequest(gameId)) {
         return;
     }
 
-    m_isChecking = false;
-    m_modsToCheck.clear();
-    m_currentModIndex = 0;
+    qDebug() << "Itch update check error:" << error;
 
-    emit errorOccurred(error);
+    // Without a key or while rate limited every further request fails too.
+    if (!m_itchClient->hasApiKey() || error.contains(QStringLiteral("429"))) {
+        m_isChecking = false;
+        emit errorOccurred(error);
+        emit checkComplete(m_updatesFound);
+        return;
+    }
+
+    m_currentModIndex++;
+    m_rateLimitTimer.start(RATE_LIMIT_DELAY_MS);
 }
 
 bool ItchModUpdateService::hasUpdate(const QString &modId) const {
@@ -191,34 +202,6 @@ bool ItchModUpdateService::isUpdateAvailable(const QDateTime &currentDate, const
     return availableDate > currentDate;
 }
 
-void ItchModUpdateService::findLatestUpload(const QList<ItchUploadInfo> &uploads,
-                                           QString &latestVersion, QString &latestUploadId,
-                                           QDateTime &latestDate) const {
-    if (uploads.isEmpty()) {
-        return;
-    }
-
-    const ItchUploadInfo *latest = nullptr;
-
-    for (const ItchUploadInfo &upload : uploads) {
-        QDateTime uploadDate = upload.updatedAt.isValid() ? upload.updatedAt : upload.createdAt;
-
-        if (!latest || uploadDate > (latest->updatedAt.isValid() ? latest->updatedAt : latest->createdAt)) {
-            latest = &upload;
-        }
-    }
-
-    if (latest) {
-        latestUploadId = latest->id;
-        latestDate = latest->updatedAt.isValid() ? latest->updatedAt : latest->createdAt;
-
-        latestVersion = extractVersionFromFilename(latest->filename);
-        if (latestVersion.isEmpty()) {
-            latestVersion = QStringLiteral("Updated: %1").arg(latestDate.toString(QStringLiteral("yyyy-MM-dd")));
-        }
-    }
-}
-
 QList<ItchUploadInfo> ItchModUpdateService::findCandidateUploads(
     const QList<ItchUploadInfo> &uploads,
     const QDateTime &currentDate,
@@ -247,15 +230,4 @@ QList<ItchUploadInfo> ItchModUpdateService::findCandidateUploads(
     });
 
     return candidates;
-}
-
-QString ItchModUpdateService::extractVersionFromFilename(const QString &filename) const {
-    static const QRegularExpression versionRegex(QStringLiteral(R"(v?(\d+\.\d+(?:\.\d+)?))"));
-    QRegularExpressionMatch match = versionRegex.match(filename);
-
-    if (match.hasMatch()) {
-        return match.captured(1);
-    }
-
-    return QString();
 }

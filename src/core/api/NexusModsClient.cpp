@@ -1,4 +1,5 @@
 #include "NexusModsClient.h"
+#include "core/utils/AbortReply.h"
 #include <QSettings>
 #include <QNetworkRequest>
 #include <QUrlQuery>
@@ -39,10 +40,7 @@ void NexusModsClient::loadApiKey() {
 }
 
 void NexusModsClient::getModInfo(const QString &modId) {
-    if (m_modInfoReply) {
-        m_modInfoReply->abort();
-        m_modInfoReply->deleteLater();
-    }
+    abortReply(m_modInfoReply, this);
 
     QUrl url(QStringLiteral("%1/games/%2/mods/%3.json")
                 .arg(API_BASE, GAME_DOMAIN, modId));
@@ -91,23 +89,17 @@ void NexusModsClient::getModInfo(const QString &modId) {
 }
 
 void NexusModsClient::getModFiles(const QString &modId) {
-    if (m_filesReply) {
-        m_filesReply->abort();
-        m_filesReply->deleteLater();
-    }
-
     QUrl url(QStringLiteral("%1/games/%2/mods/%3/files.json")
                 .arg(API_BASE, GAME_DOMAIN, modId));
 
-    m_filesReply = m_nam.get(makeRequest(url));
+    // Not aborted by the next call: an update check and a dialog may ask for different ids at the same time.
+    QNetworkReply *reply = m_nam.get(makeRequest(url));
 
-    connect(m_filesReply, &QNetworkReply::finished, this, [this]() {
-        if (!m_filesReply) {
-            return;
-        }
-
-        QNetworkReply *reply = m_filesReply;
-        m_filesReply = nullptr;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, modId]() {
+        const auto fail = [this, &modId](const QString &message) {
+            emit modFilesFailed(modId, message);
+            emit errorOccurred(message);
+        };
 
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -117,9 +109,9 @@ void NexusModsClient::getModFiles(const QString &modId) {
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
                 clearApiKey();
-                emit errorOccurred(QStringLiteral("Invalid API key. Please authenticate again."));
+                fail(QStringLiteral("Invalid API key. Please authenticate again."));
             } else {
-                emit errorOccurred(formatNetworkError(QStringLiteral("Failed to fetch mod files"), reply, body));
+                fail(formatNetworkError(QStringLiteral("Failed to fetch mod files"), reply, body));
             }
             reply->deleteLater();
             return;
@@ -127,7 +119,7 @@ void NexusModsClient::getModFiles(const QString &modId) {
 
         QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject()) {
-            emit errorOccurred(QStringLiteral("Invalid response format from Nexus Mods API"));
+            fail(QStringLiteral("Invalid response format from Nexus Mods API"));
             reply->deleteLater();
             return;
         }
@@ -163,17 +155,14 @@ void NexusModsClient::getModFiles(const QString &modId) {
             }
         }
 
-        emit modFilesReceived(files);
+        emit modFilesReceived(modId, files);
         reply->deleteLater();
     });
 }
 
 void NexusModsClient::getDownloadLink(const QString &modId, const QString &fileId,
                                       const QString &key, const QString &expires) {
-    if (m_linkReply) {
-        m_linkReply->abort();
-        m_linkReply->deleteLater();
-    }
+    abortReply(m_linkReply, this);
 
     QUrl url(QStringLiteral("%1/games/%2/mods/%3/files/%4/download_link.json")
                 .arg(API_BASE, GAME_DOMAIN, modId, fileId));
@@ -245,14 +234,7 @@ void NexusModsClient::getDownloadLink(const QString &modId, const QString &fileI
 }
 
 void NexusModsClient::downloadFile(const QUrl &url, const QString &savePath) {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-    }
-
-    if (m_downloadFile.isOpen()) {
-        m_downloadFile.close();
-    }
+    cancelDownload();
 
     m_downloadFile.setFileName(savePath);
     if (!m_downloadFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -302,11 +284,7 @@ void NexusModsClient::downloadFile(const QUrl &url, const QString &savePath) {
 }
 
 void NexusModsClient::cancelDownload() {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
+    abortReply(m_downloadReply, this);
 
     if (m_downloadFile.isOpen()) {
         QString path = m_downloadFile.fileName();

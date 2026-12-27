@@ -3,7 +3,6 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <zip/zip.h>
 #include <archive.h>
 #include <archive_entry.h>
 
@@ -11,25 +10,6 @@ bool UpdateArchiveExtractor::extractArchive(const QString &archivePath,
                                            const QString &destDir,
                                            QString *error,
                                            const CancelToken *cancel) {
-    QString lower = archivePath.toLower();
-
-    if (lower.endsWith(".zip")) {
-        if (extractWithZip(archivePath, destDir, error, cancel)) {
-            return true;
-        }
-        if (cancel && cancel->isCancelled()) {
-            return false;
-        }
-        return extractWithLibarchive(archivePath, destDir, error, cancel);
-    }
-
-    return extractWithLibarchive(archivePath, destDir, error, cancel);
-}
-
-bool UpdateArchiveExtractor::extractWithLibarchive(const QString &archivePath,
-                                                   const QString &destDir,
-                                                   QString *error,
-                                                   const CancelToken *cancel) {
     QFileInfo archiveInfo(archivePath);
     if (!archiveInfo.exists() || !archiveInfo.isFile()) {
         if (error) {
@@ -42,7 +22,11 @@ bool UpdateArchiveExtractor::extractWithLibarchive(const QString &archivePath,
     archive_read_support_format_all(a);
     archive_read_support_filter_all(a);
 
+#ifdef _WIN32
+    int r = archive_read_open_filename_w(a, reinterpret_cast<const wchar_t *>(archivePath.utf16()), 10240);
+#else
     int r = archive_read_open_filename(a, archivePath.toUtf8().constData(), 10240);
+#endif
     if (r != ARCHIVE_OK) {
         if (error) {
             *error = QString("Failed to open archive: %1").arg(archive_error_string(a));
@@ -88,7 +72,7 @@ bool UpdateArchiveExtractor::extractWithLibarchive(const QString &archivePath,
 
         const QString entryPath = QString::fromUtf8(entryName).replace(u'\\', u'/');
         const QString cleanPath = QDir::cleanPath(entryPath);
-        if (cleanPath.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(cleanPath)) {
+        if (cleanPath.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(cleanPath) || cleanPath.contains(u':')) {
             archive_read_data_skip(a);
             continue;
         }
@@ -164,124 +148,25 @@ bool UpdateArchiveExtractor::extractWithLibarchive(const QString &archivePath,
             return false;
         }
 
+        if (!outFile.flush()) {
+            if (error) {
+                *error = "Failed to write extracted file.";
+            }
+            outFile.close();
+            archive_read_free(a);
+            return false;
+        }
+
+#ifndef _WIN32
+        // Without this the launcher script and QtWebEngineProcess cannot be started after an update.
+        if (archive_entry_perm(entry) & 0100) {
+            outFile.setPermissions(outFile.permissions() | QFileDevice::ExeOwner
+                                   | QFileDevice::ExeGroup | QFileDevice::ExeOther);
+        }
+#endif
         outFile.close();
     }
 
     archive_read_free(a);
-    return true;
-}
-
-bool UpdateArchiveExtractor::extractWithZip(const QString &zipPath,
-                                           const QString &destDir,
-                                           QString *error,
-                                           const CancelToken *cancel) {
-    QFileInfo zipInfo(zipPath);
-    if (!zipInfo.exists() || !zipInfo.isFile()) {
-        if (error) {
-            *error = "Archive file does not exist.";
-        }
-        return false;
-    }
-
-    zip_t *zip = zip_open(zipPath.toUtf8().constData(), 0, 'r');
-    if (!zip) {
-        if (error) {
-            *error = "Failed to open archive.";
-        }
-        return false;
-    }
-
-    QDir dir;
-    if (!dir.mkpath(destDir)) {
-        zip_close(zip);
-        if (error) {
-            *error = "Failed to create destination directory.";
-        }
-        return false;
-    }
-
-    const int totalEntries = zip_entries_total(zip);
-    for (int i = 0; i < totalEntries; ++i) {
-        if (cancel && cancel->isCancelled()) {
-            zip_close(zip);
-            if (error) {
-                *error = "Cancelled.";
-            }
-            return false;
-        }
-        if (zip_entry_openbyindex(zip, i) < 0) {
-            zip_close(zip);
-            if (error) {
-                *error = QString("Failed to read archive entry %1.").arg(i);
-            }
-            return false;
-        }
-
-        const char *entryName = zip_entry_name(zip);
-        if (!entryName) {
-            zip_entry_close(zip);
-            continue;
-        }
-
-        const QString entryPath = QString::fromUtf8(entryName).replace(u'\\', u'/');
-        const QString cleanPath = QDir::cleanPath(entryPath);
-        if (cleanPath.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(cleanPath)) {
-            zip_entry_close(zip);
-            continue;
-        }
-        const QString outputPath = QDir(destDir).filePath(cleanPath);
-
-        if (zip_entry_isdir(zip)) {
-            dir.mkpath(outputPath);
-            zip_entry_close(zip);
-            continue;
-        }
-
-        QFileInfo outInfo(outputPath);
-        if (!dir.mkpath(outInfo.path())) {
-            zip_entry_close(zip);
-            zip_close(zip);
-            if (error) {
-                *error = "Failed to create output directory.";
-            }
-            return false;
-        }
-
-        void *buf = nullptr;
-        size_t bufsize = 0;
-        const ssize_t readResult = zip_entry_read(zip, &buf, &bufsize);
-        if (readResult < 0) {
-            zip_entry_close(zip);
-            zip_close(zip);
-            if (error) {
-                *error = "Failed to read archive entry.";
-            }
-            return false;
-        }
-
-        QFile outFile(outputPath);
-        if (!outFile.open(QIODevice::WriteOnly)) {
-            free(buf);
-            zip_entry_close(zip);
-            zip_close(zip);
-            if (error) {
-                *error = "Failed to write extracted file.";
-            }
-            return false;
-        }
-
-        if (buf && bufsize > 0) {
-            outFile.write(static_cast<const char *>(buf),
-                          static_cast<qint64>(bufsize));
-        }
-        outFile.close();
-        if (buf) {
-            free(buf);
-        }
-
-        zip_entry_close(zip);
-    }
-
-    zip_close(zip);
     return true;
 }

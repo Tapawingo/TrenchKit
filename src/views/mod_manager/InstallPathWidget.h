@@ -64,7 +64,6 @@ private:
     void retranslateUi();
     void setupConnections();
     void validatePath(const QString &path);
-    bool checkFoxholeInstallation(const QString &path) const;
     void setLoadingState(bool loading);
 
     QLabel *m_titleLabel;

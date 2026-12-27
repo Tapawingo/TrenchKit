@@ -14,6 +14,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <atomic>
 #include <functional>
 #include <memory>
 
@@ -139,6 +140,20 @@ public:
      * @brief Disables a specific set of mods by ID.
      */
     bool disableMods(const QStringList &modIds);
+
+    /**
+     * @brief Copies the mod list and every stored pak to @p backupDir, which must not exist yet.
+     * @returns false (after emitting @c errorOccurred and removing the partial backup) if any file fails.
+     */
+    bool createBackup(const QString &backupDir, int *copiedPaks);
+
+    /**
+     * @brief Replaces the mod list and stored paks with those in @p backupDir and updates the game folder.
+     *
+     * Nothing changes if the backup is unreadable or a current mod cannot be disabled.
+     * @returns false after emitting @c errorOccurred on failure.
+     */
+    bool restoreBackup(const QString &backupDir, int *restoredPaks);
 
     /**
      * @brief What an asynchronous enable job achieved.
@@ -286,6 +301,7 @@ private:
 
     QString getModFilePath(const QString &modId) const;
     QString getMetadataFilePath() const;
+    QString damagedListMessage() const;
     bool copyModToPaks(const ModInfo &mod);
     /// Copies the pak on the calling thread. Only the synchronous replaceMod() may use it.
     bool enableModBlocking(const QString &modId);
@@ -295,7 +311,8 @@ private:
      * @brief Generates the zero-padded numbered filename for a mod (e.g. "001_modname.pak").
      */
     QString generateNumberedFileName(int priority, const QString &originalFileName) const;
-    void updateNumberedFileNames();
+    /// One above the highest priority in use; removed mods leave gaps, so the list size is not enough.
+    int nextPriority() const;
     void renumberEnabledMods();
     bool isBaseGamePak(const QString &fileName) const;
 
@@ -308,6 +325,7 @@ private:
     QString m_modsStoragePath;
     QList<ModInfo> m_mods;
     mutable QRecursiveMutex m_modsMutex;
+    std::atomic_bool m_loadFailed = false; ///< The stored list exists but could not be read; it must not be overwritten.
 
     QList<std::shared_ptr<EnableJob>> m_enableQueue;
     bool m_enableRunning = false;

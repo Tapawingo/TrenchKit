@@ -89,33 +89,9 @@ void BackupWidget::onCreateBackupClicked() {
     QString backupDir = getBackupsPath() + "/backup_" +
                         QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
 
-    QDir().mkpath(backupDir);
-
-    QString modsStoragePath = m_modManager->getModsStoragePath();
-    QString sourcePath = modsStoragePath + "/mods.json";
-    QString destPath = backupDir + "/mods.json";
-
-    if (!QFile::exists(sourcePath)) {
-        emit errorOccurred(tr("No mods metadata file to backup"));
-        return;
-    }
-
-    if (!QFile::copy(sourcePath, destPath)) {
-        emit errorOccurred(tr("Failed to create backup"));
-        return;
-    }
-
-    QDir modsDir(modsStoragePath);
-    QStringList modFiles = modsDir.entryList(QStringList() << "*.pak", QDir::Files);
-
     int copiedFiles = 0;
-    for (const QString &fileName : modFiles) {
-        QString sourceFile = modsStoragePath + "/" + fileName;
-        QString destFile = backupDir + "/" + fileName;
-
-        if (QFile::copy(sourceFile, destFile)) {
-            copiedFiles++;
-        }
+    if (!m_modManager->createBackup(backupDir, &copiedFiles)) {
+        return;
     }
 
     QJsonObject backupInfo;
@@ -200,31 +176,9 @@ void BackupWidget::onRestoreBackupClicked() {
             }
 
             QString backupDir = backupsPath + "/" + selectedBackup;
-            QString modsStoragePath = m_modManager->getModsStoragePath();
-
-            QString backupMetadataPath = backupDir + "/mods.json";
-            QString destMetadataPath = modsStoragePath + "/mods.json";
-
-            QFile::remove(destMetadataPath);
-
-            if (!QFile::copy(backupMetadataPath, destMetadataPath)) {
-                emit errorOccurred(tr("Failed to restore backup metadata"));
-                return;
-            }
-
-            QDir backupDirObj(backupDir);
-            QStringList modFiles = backupDirObj.entryList(QStringList() << "*.pak", QDir::Files);
-
             int restoredFiles = 0;
-            for (const QString &fileName : modFiles) {
-                QString sourceFile = backupDir + "/" + fileName;
-                QString destFile = modsStoragePath + "/" + fileName;
-
-                QFile::remove(destFile);
-
-                if (QFile::copy(sourceFile, destFile)) {
-                    restoredFiles++;
-                }
+            if (!m_modManager->restoreBackup(backupDir, &restoredFiles)) {
+                return;
             }
 
             emit backupRestored(selectedBackup);

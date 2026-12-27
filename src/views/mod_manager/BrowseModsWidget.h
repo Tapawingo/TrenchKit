@@ -48,7 +48,7 @@ private slots:
     void onNexusError(const QString &error);
 
     void onItchGameIdReceived(const QString &gameId, const QString &gameTitle, const QString &author);
-    void onItchUploadsReceived(const QList<ItchUploadInfo> &uploads);
+    void onItchUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads);
     void onItchError(const QString &error);
 
 private:

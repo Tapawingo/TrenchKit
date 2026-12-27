@@ -1,6 +1,6 @@
 /**
  * @file UpdateArchiveExtractor.h
- * @brief Archive extractor used exclusively by the standalone updater helper executable.
+ * @brief Unpacks a whole archive (app updates and profile archives) into a directory.
  */
 #pragma once
 
@@ -9,10 +9,7 @@
 #include <QString>
 
 /**
- * @brief Extracts a downloaded update archive to a destination directory.
- *
- * Used only by the @c updater/ standalone executable, not the main TrenchKit app.
- * Supports the same formats as @c ArchiveExtractor but without QObject overhead.
+ * @brief Extracts every entry of an archive, unlike @c ArchiveExtractor, which only returns paks.
  */
 class UpdateArchiveExtractor {
 public:
@@ -24,14 +21,4 @@ public:
      */
     static bool extractArchive(const QString &archivePath, const QString &destDir, QString *error,
                                const CancelToken *cancel = nullptr);
-
-private:
-    static bool extractWithLibarchive(const QString &archivePath,
-                                     const QString &destDir,
-                                     QString *error,
-                                     const CancelToken *cancel);
-    static bool extractWithZip(const QString &archivePath,
-                              const QString &destDir,
-                              QString *error,
-                              const CancelToken *cancel);
 };

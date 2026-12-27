@@ -9,7 +9,6 @@
 #include <QHBoxLayout>
 #include <QFileDialog>
 #include <QDir>
-#include <QFile>
 #include <QTimer>
 #include <QtConcurrent>
 #include <QStyle>
@@ -136,7 +135,7 @@ void InstallPathWidget::onPathEdited(const QString &text) {
 
 void InstallPathWidget::validatePath(const QString &path) {
     m_currentPath = path;
-    m_isValid = checkFoxholeInstallation(path);
+    m_isValid = FoxholeDetector::isValidInstallPath(path);
 
     if (path.isEmpty()) {
         m_statusLabel->setText("");
@@ -157,49 +156,6 @@ void InstallPathWidget::validatePath(const QString &path) {
     }
 
     emit pathChanged(path);
-}
-
-bool InstallPathWidget::checkFoxholeInstallation(const QString &path) const {
-    if (path.isEmpty()) {
-        return false;
-    }
-
-    QDir dir(path);
-    if (!dir.exists()) {
-        return false;
-    }
-
-#ifdef Q_OS_WIN
-    // Check for Windows executables
-    QStringList possibleExes = {
-        "Foxhole.exe",
-        "FoxholeClient.exe",
-        "FoxholeClient-Win64-Shipping.exe"
-    };
-
-    for (const QString &exe : possibleExes) {
-        if (QFile::exists(dir.filePath(exe))) {
-            return true;
-        }
-    }
-
-    QDir warDir = dir;
-    if (warDir.cd("War") && warDir.cd("Binaries") && warDir.cd("Win64")) {
-        for (const QString &exe : possibleExes) {
-            if (QFile::exists(warDir.filePath(exe))) {
-                return true;
-            }
-        }
-    }
-#endif
-
-    // Check for other Foxhole-specific directories
-    if (QDir(dir.filePath("War/Content/Paks")).exists() ||
-        QDir(dir.filePath("War/Content/Movies")).exists()) {
-        return true;
-    }
-
-    return false;
 }
 
 void InstallPathWidget::startAutoDetection() {

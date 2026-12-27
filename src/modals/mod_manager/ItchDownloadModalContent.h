@@ -65,7 +65,7 @@ private slots:
     void onDownloadClicked();
     void onApiKeySubmit();
     void onGameIdReceived(const QString &gameId, const QString &title, const QString &author);
-    void onUploadsReceived(const QList<ItchUploadInfo> &uploads);
+    void onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads);
     void onDownloadLinkReceived(const QString &url);
     void onDownloadProgress(qint64 received, qint64 total);
     void onDownloadFinished(const QString &savePath);

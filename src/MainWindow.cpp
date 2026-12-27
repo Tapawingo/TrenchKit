@@ -140,6 +140,8 @@ MainWindow::MainWindow(QWidget *parent)
             this, &MainWindow::onVerificationComplete);
 
     m_syncWatcher = new QFutureWatcher<void>(this);
+    connect(m_syncWatcher, &QFutureWatcher<void>::finished,
+            m_rightPanelWidget->findChild<LaunchWidget*>(), &LaunchWidget::resumePendingRestore);
 
     setMinimumSize(800, 560);
     resize(1000, 700);
@@ -399,9 +401,6 @@ void MainWindow::setupRightPanel() {
     connect(m_rightPanelWidget->findChild<BackupWidget*>(), &BackupWidget::backupRestored,
             this, [this, log](const QString &backupName) {
         log->addLogEntry(tr("Backup Restored: %1").arg(backupName), ActivityLogWidget::LogLevel::Success);
-        if (m_modManager && m_modManager->loadMods()) {
-            m_modManager->syncEnabledModsWithPaks();
-        }
         if (m_modListWidget) {
             m_modListWidget->refreshModList();
             m_modListWidget->rescanConflicts();
@@ -534,7 +533,9 @@ void MainWindow::onInstallPathChanged(const QString &path) {
     log->addLogEntry(tr("Install Path Updated"), ActivityLogWidget::LogLevel::Info);
 
     m_modListWidget->setLoadingState(true, tr("Detecting mods"));
-    QFuture<void> detectionFuture = QtConcurrent::run([this]() {
+    // The scan saves the list, so it has to wait until the stored one has been read.
+    QFuture<void> detectionFuture = QtConcurrent::run([this, loading = m_modLoadWatcher->future()]() mutable {
+        loading.waitForFinished();
         m_modManager->detectUnregisteredMods();
     });
     m_unregisteredModsWatcher->setFuture(detectionFuture);
@@ -935,9 +936,8 @@ void MainWindow::launchUpdater(const QString &stagingDir, const QString &updates
         const QString zipRoot = QDir(binDir + "/../..").canonicalPath();
         if (QFile::exists(zipRoot + "/trenchkit.sh")) {
             // Stage updater to /tmp under a different name so that:
-            //   (a) it survives removeOldAppFiles deleting usr/ from the zip root, and
-            //   (b) helperName becomes "TrenchKitUpdater_update" so copyRecursive does
-            //       NOT skip the new TrenchKitUpdater from the staged zip.
+            //   (a) it survives usr/ being replaced, and
+            //   (b) helpers up to 1.4.0 skip files with their own name, which would keep the old helper.
             const QString tmpUpdater =
                 QDir::tempPath() + QStringLiteral("/TrenchKitUpdater_update");
             QFile::remove(tmpUpdater);
@@ -974,13 +974,21 @@ void MainWindow::launchUpdater(const QString &stagingDir, const QString &updates
     const QString exeName = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
 
 #if defined(Q_OS_WIN)
-    const QString updaterExe = QDir(appDir).filePath("TrenchKitUpdater.exe");
+    const QString helperSrc = QDir(appDir).filePath("TrenchKitUpdater.exe");
+    const QString updaterExe = QDir::tempPath() + QStringLiteral("/TrenchKitUpdater_update.exe");
 #else
-    const QString updaterExe = QDir(appDir).filePath("TrenchKitUpdater");
+    const QString helperSrc = QDir(appDir).filePath("TrenchKitUpdater");
+    const QString updaterExe = QDir::tempPath() + QStringLiteral("/TrenchKitUpdater_update");
 #endif
 
-    if (!QFileInfo::exists(updaterExe)) {
+    if (!QFileInfo::exists(helperSrc)) {
         MessageModal::warning(m_modalManager, tr("Update Error"), tr("Updater helper was not found."));
+        return;
+    }
+    // Run a copy: a helper started from the app folder cannot be replaced, so it would never be updated.
+    QFile::remove(updaterExe);
+    if (!QFile::copy(helperSrc, updaterExe)) {
+        MessageModal::warning(m_modalManager, tr("Update Error"), tr("Failed to stage updater helper."));
         return;
     }
 

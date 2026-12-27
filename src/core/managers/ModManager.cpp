@@ -11,6 +11,7 @@
 #include <QStandardPaths>
 #include <QDebug>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
 #include <QTimer>
 #include <atomic>
@@ -171,6 +172,11 @@ ModManager::StagedPak ModManager::stagePak(const QString &source, const QString 
 }
 
 bool ModManager::prepareAdd(const QString &pakFilePath, const AddModParams &params, PendingAdd *pending) {
+    if (m_loadFailed) {
+        emit errorOccurred(damagedListMessage());
+        return false;
+    }
+
     QFileInfo fileInfo(pakFilePath);
     if (!fileInfo.exists() || !fileInfo.isFile()) {
         emit errorOccurred(tr("Mod file does not exist: %1").arg(pakFilePath));
@@ -281,7 +287,7 @@ bool ModManager::finishAdd(PendingAdd &pending, const StagedPak &staged) {
 
     {
         QMutexLocker locker(&m_modsMutex);
-        mod.priority = static_cast<int>(m_mods.size());
+        mod.priority = nextPriority();
         m_mods.append(mod);
     }
     saveMods();
@@ -347,8 +353,9 @@ bool ModManager::removeMod(const QString &modId) {
         filePath = getModFilePath(modId);
     }
 
-    if (wasEnabled) {
-        disableMod(modId);
+    // Deleting the storage copy while the pak is still in the game folder would leave a mod nobody manages.
+    if (wasEnabled && !disableMod(modId)) {
+        return false;
     }
 
     if (QFile::exists(filePath)) {
@@ -1254,8 +1261,6 @@ bool ModManager::batchSetModPriorities(const QMap<QString, int> &priorityMap) {
 
 bool ModManager::updateModMetadata(const ModInfo &updatedMod) {
     bool fileNameChanged = false;
-    QString oldPath;
-    QString newPath;
 
     {
         QMutexLocker locker(&m_modsMutex);
@@ -1271,6 +1276,14 @@ bool ModManager::updateModMetadata(const ModInfo &updatedMod) {
         QString oldFileName = it->fileName;
         fileNameChanged = (oldFileName != updatedMod.fileName);
 
+        if (fileNameChanged) {
+            const QString oldPath = m_modsStoragePath + "/" + oldFileName;
+            if (QFile::exists(oldPath) && !QFile::rename(oldPath, m_modsStoragePath + "/" + updatedMod.fileName)) {
+                emit errorOccurred(tr("Failed to rename mod file: %1").arg(oldFileName));
+                return false;
+            }
+        }
+
         it->name = updatedMod.name;
         it->description = updatedMod.description;
         it->nexusModId = updatedMod.nexusModId;
@@ -1284,25 +1297,10 @@ bool ModManager::updateModMetadata(const ModInfo &updatedMod) {
         it->uploadDate = updatedMod.uploadDate;
         it->fileName = updatedMod.fileName;
         it->ignoredItchUploadIds = updatedMod.ignoredItchUploadIds;
-
-        if (fileNameChanged) {
-            oldPath = m_modsStoragePath + "/" + oldFileName;
-            newPath = m_modsStoragePath + "/" + updatedMod.fileName;
-        }
     }
 
     if (fileNameChanged) {
-        if (QFile::exists(oldPath) && oldPath != newPath) {
-            QFile::rename(oldPath, newPath);
-        }
-
-        QMutexLocker locker(&m_modsMutex);
-        auto it2 = std::ranges::find_if(m_mods,
-                               [&updatedMod](const ModInfo &mod) { return mod.id == updatedMod.id; });
-        if (it2 != m_mods.end() && it2->enabled) {
-            it2->numberedFileName = generateNumberedFileName(it2->priority, updatedMod.fileName);
-            renumberEnabledMods();
-        }
+        renumberEnabledMods(); // Renames the pak in the game folder; it still needs the old numbered name to find it.
     }
 
     saveMods();
@@ -1330,7 +1328,18 @@ bool ModManager::loadMods() {
     QString metadataPath = getMetadataFilePath();
     QFile file(metadataPath);
 
+    // Nothing is saved until a load succeeds, so the unreadable list stays on disk for recovery.
+    const auto failLoad = [this]() {
+        m_loadFailed = true;
+        emit errorOccurred(damagedListMessage());
+        return false;
+    };
+
     if (!file.open(QIODevice::ReadOnly)) {
+        if (file.exists()) {
+            return failLoad();
+        }
+        m_loadFailed = false;
         qDebug() << "No mods metadata file found, starting fresh";
         qDebug() << "=== loadMods END, loaded: 0 mods";
         return true;
@@ -1341,11 +1350,11 @@ bool ModManager::loadMods() {
 
     QJsonDocument doc = QJsonDocument::fromJson(data);
     if (!doc.isArray()) {
-        emit errorOccurred(tr("Invalid mods metadata format"));
-        return false;
+        return failLoad();
     }
 
     QMutexLocker locker(&m_modsMutex);
+    m_loadFailed = false;
     m_mods.clear();
     QJsonArray array = doc.array();
     for (const QJsonValue &value : array) {
@@ -1358,7 +1367,17 @@ bool ModManager::loadMods() {
     return true;
 }
 
+QString ModManager::damagedListMessage() const {
+    return tr("The mod list could not be read: %1\n\nRestore a backup, or repair the file and restart TrenchKit.")
+        .arg(getMetadataFilePath());
+}
+
 bool ModManager::saveMods() {
+    if (m_loadFailed) {
+        qWarning() << "Mod list not saved: the stored list could not be read";
+        return false;
+    }
+
     QJsonArray array;
     {
         QMutexLocker locker(&m_modsMutex);
@@ -1369,17 +1388,14 @@ bool ModManager::saveMods() {
 
     QJsonDocument doc(array);
     QString metadataPath = getMetadataFilePath();
-    QFile file(metadataPath);
+    QSaveFile file(metadataPath);
 
-    if (!file.open(QIODevice::WriteOnly)) {
+    if (!file.open(QIODevice::WriteOnly) || file.write(doc.toJson()) < 0 || !file.commit()) {
         emit errorOccurred(tr("Failed to save mods metadata"));
         return false;
     }
 
-    file.write(doc.toJson());
-    file.close();
-
-    qDebug() << "Saved" << m_mods.size() << "mods";
+    qDebug() << "Saved" << array.size() << "mods";
     return true;
 }
 
@@ -1508,11 +1524,13 @@ QString ModManager::generateNumberedFileName(int priority, const QString &origin
     }
 }
 
-void ModManager::updateNumberedFileNames() {
+int ModManager::nextPriority() const {
     QMutexLocker locker(&m_modsMutex);
-    for (int i = 0; i < static_cast<int>(m_mods.size()); ++i) {
-        m_mods[i].numberedFileName = generateNumberedFileName(i, m_mods[i].fileName);
+    int next = 0;
+    for (const ModInfo &mod : m_mods) {
+        next = std::max(next, mod.priority + 1);
     }
+    return next;
 }
 
 void ModManager::renumberEnabledMods() {
@@ -1616,6 +1634,11 @@ void ModManager::renumberEnabledMods() {
 
 void ModManager::detectUnregisteredMods() {
     qDebug() << "=== detectUnregisteredMods START, current size:" << m_mods.size();
+
+    if (m_loadFailed) {
+        qWarning() << "Cannot detect unregistered mods: the stored list could not be read";
+        return;
+    }
 
     QString paksPath = getPaksPath();
     if (paksPath.isEmpty()) {
@@ -1737,7 +1760,7 @@ void ModManager::detectUnregisteredMods() {
                     continue;
                 }
 
-                newMod.priority = m_mods.size();
+                newMod.priority = nextPriority();
             }
 
             // Copy file if needed (outside lock for I/O)
@@ -1803,6 +1826,86 @@ void ModManager::syncEnabledModsWithPaks() {
     // This ensures all enabled mods are properly numbered in the paks folder
     renumberEnabledMods();
     saveMods();
+}
+
+bool ModManager::createBackup(const QString &backupDir, int *copiedPaks) {
+    const auto fail = [&](const QString &reason) {
+        QDir(backupDir).removeRecursively(); // A partial backup must not be offered for restoring.
+        emit errorOccurred(tr("Failed to create backup: %1").arg(reason));
+        return false;
+    };
+
+    if (m_loadFailed) {
+        emit errorOccurred(damagedListMessage());
+        return false;
+    }
+    if (QFileInfo::exists(backupDir)) {
+        emit errorOccurred(tr("Failed to create backup: %1").arg(backupDir));
+        return false;
+    }
+    if (!QDir().mkpath(backupDir)) {
+        return fail(backupDir);
+    }
+
+    QStringList names = QDir(m_modsStoragePath).entryList({QStringLiteral("*.pak")}, QDir::Files);
+    *copiedPaks = static_cast<int>(names.size());
+    names.append(QStringLiteral("mods.json"));
+    for (const QString &name : std::as_const(names)) {
+        QString error;
+        if (!copyFileChunked(m_modsStoragePath + "/" + name, backupDir + "/" + name, nullptr, &error, nullptr)) {
+            return fail(name + ": " + error);
+        }
+    }
+    return true;
+}
+
+bool ModManager::restoreBackup(const QString &backupDir, int *restoredPaks) {
+    const QString metadataName = QStringLiteral("mods.json");
+    QStringList names = QDir(backupDir).entryList({QStringLiteral("*.pak")}, QDir::Files);
+    *restoredPaks = static_cast<int>(names.size());
+    names.append(metadataName); // Last: the list only changes once every pak it names is in place.
+
+    const auto stagedPath = [this](const QString &name) { return m_modsStoragePath + "/" + name + ".part"; };
+    const auto fail = [&](const QString &reason) {
+        for (const QString &name : std::as_const(names)) {
+            QFile::remove(stagedPath(name));
+        }
+        emit errorOccurred(tr("Failed to restore backup: %1").arg(reason));
+        return false;
+    };
+
+    QFile metadata(backupDir + "/" + metadataName);
+    if (!metadata.open(QIODevice::ReadOnly) || !QJsonDocument::fromJson(metadata.readAll()).isArray()) {
+        return fail(metadataName);
+    }
+    metadata.close();
+
+    // Copy everything first, so a full disk or unreadable backup changes nothing.
+    for (const QString &name : std::as_const(names)) {
+        QString error;
+        if (!copyFileChunked(backupDir + "/" + name, stagedPath(name), nullptr, &error, nullptr)) {
+            return fail(name + ": " + error);
+        }
+    }
+
+    // The restored list does not know today's paks, so they have to leave the game folder first.
+    if (!disableAllMods()) {
+        return fail(tr("not every mod could be disabled. Close Foxhole and try again."));
+    }
+
+    for (const QString &name : std::as_const(names)) {
+        const QString target = m_modsStoragePath + "/" + name;
+        if ((QFile::exists(target) && !QFile::remove(target)) || !QFile::rename(stagedPath(name), target)) {
+            return fail(name);
+        }
+    }
+
+    if (!loadMods()) {
+        return false;
+    }
+    syncEnabledModsWithPaks();
+    emit modsChanged();
+    return true;
 }
 
 QList<ModManager::VerificationIssue> ModManager::verifyMods() const {

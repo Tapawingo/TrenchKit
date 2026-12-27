@@ -1,6 +1,10 @@
 #include <QtTest/QtTest>
 
+#include "AppFileSwap.h"
+#include "core/api/ItchClient.h"
+#include "core/api/NexusModsClient.h"
 #include "core/managers/ModManager.h"
+#include "core/managers/ProfileManager.h"
 #include "core/utils/ArchiveExtractor.h"
 #include "core/utils/PakFileReader.h"
 #include "core/utils/Rar5StoredCrc.h"
@@ -16,6 +20,8 @@
 #include <QElapsedTimer>
 #include <QTimer>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QThread>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -1263,6 +1269,250 @@ private slots:
                      qPrintable(name));
             QVERIFY(!error.isEmpty());
         }
+    }
+
+    void testProfileRoundTripInNonAsciiFolder() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = dir.filePath(QStringLiteral("J\u00f6rg \u0418\u0432\u0430\u043d"));
+        QVERIFY(QDir().mkpath(folder));
+        const QString archive = folder + "/shared.tkprofile";
+
+        ModLibrary source;
+        const QString id = source.addMod("Shared", validPakBytes());
+        QVERIFY(source.enableNow(id));
+        ProfileManager exporter;
+        exporter.setModManager(&source.manager);
+        exporter.setStoragePath(source.storage.path());
+        QVERIFY(exporter.createProfile("Mine"));
+        QVERIFY(exporter.exportProfile(exporter.getActiveProfileId(), archive));
+        QVERIFY(QFile::exists(archive));
+
+        ModLibrary target;
+        const QString existing = target.addMod("Shared", pakBytesOfSize(100));
+        ProfileManager importer;
+        importer.setModManager(&target.manager);
+        importer.setStoragePath(target.storage.path());
+        QVERIFY(importer.createProfile("Mine"));
+
+        // Kept twice: the existing mod stays and the imported one gets its own name.
+        QString importedId;
+        QVERIFY(importer.importProfile(archive, importedId, [](const ModInfo &, const ModInfo &, bool) {
+            return ProfileManager::ImportConflictAction::Duplicate;
+        }));
+        QCOMPARE(target.manager.getMods().size(), 2);
+        QCOMPARE(target.manager.getMod(existing).fileName, QStringLiteral("Shared.pak"));
+        QCOMPARE(readAll(target.storage.filePath("Shared_dup1.pak")), validPakBytes());
+        QCOMPARE(importer.getProfile(importedId).name, QStringLiteral("Mine (1)"));
+        QCOMPARE(importer.getProfile(importedId).modConfigs.first().modId, target.manager.getMods().last().id);
+    }
+
+    void testRestoreBackupOverActiveMod() {
+        ModLibrary lib;
+        const QString a = lib.addMod("A", validPakBytes());
+        const QString backup = lib.work.filePath("backup");
+        int count = 0;
+        QVERIFY(lib.manager.createBackup(backup, &count));
+        QCOMPARE(count, 1);
+
+        // The backup has A disabled and unchanged; now it is a different pak and active.
+        QVERIFY(writeAll(lib.storage.filePath("A.pak"), pakBytesOfSize(500)));
+        QVERIFY(lib.enableNow(a));
+        QCOMPARE(lib.paksFiles().size(), 1);
+
+        QVERIFY(lib.manager.restoreBackup(backup, &count));
+        QCOMPARE(count, 1);
+        QVERIFY(!lib.manager.getMod(a).enabled);
+        QVERIFY(lib.paksFiles().isEmpty());
+        QCOMPARE(readAll(lib.storage.filePath("A.pak")), validPakBytes());
+        QVERIFY(partFiles(lib.storage.path()).isEmpty());
+
+        // An unreadable backup changes nothing.
+        QVERIFY(lib.enableNow(a));
+        QVERIFY(writeAll(backup + "/mods.json", "{ damaged"));
+        QVERIFY(!lib.manager.restoreBackup(backup, &count));
+        QVERIFY(lib.manager.getMod(a).enabled);
+        QCOMPARE(lib.paksFiles().size(), 1);
+    }
+
+    void testDamagedModListIsNotOverwritten() {
+        ModLibrary lib;
+        const QString id = lib.addMod("A", validPakBytes());
+        QVERIFY(lib.enableNow(id));
+        const QString backup = lib.work.filePath("backup");
+        int count = 0;
+        QVERIFY(lib.manager.createBackup(backup, &count));
+
+        const QByteArray damaged = "[ { \"id\": ";
+        QVERIFY(writeAll(lib.storage.filePath("mods.json"), damaged));
+
+        ModManager next;
+        next.setModsStoragePath(lib.storage.path());
+        next.setInstallPath(lib.install.path());
+        QVERIFY(!next.loadMods());
+        next.detectUnregisteredMods();
+        const QString other = lib.work.filePath("B.pak");
+        QVERIFY(writeAll(other, validPakBytes()));
+        QVERIFY(!next.addMod(other, {}));
+        QCOMPARE(readAll(lib.storage.filePath("mods.json")), damaged);
+
+        QVERIFY(next.restoreBackup(backup, &count));
+        QVERIFY(next.getMod(id).enabled);
+        QVERIFY(next.addMod(other, {}));
+    }
+
+    void testDamagedProfilesAreNotOverwritten() {
+        ModLibrary lib;
+        ProfileManager profiles;
+        profiles.setModManager(&lib.manager);
+        profiles.setStoragePath(lib.storage.path());
+        QVERIFY(profiles.createProfile("Mine"));
+        const QString file = lib.storage.filePath("profiles.json");
+        QVERIFY(QFile::exists(file));
+        QVERIFY(writeAll(file, "{ damaged"));
+
+        ProfileManager next;
+        next.setModManager(&lib.manager);
+        next.setStoragePath(lib.storage.path());
+        QVERIFY(!next.loadProfiles());
+        next.createProfile("Other");
+        QCOMPARE(readAll(file), QByteArray("{ damaged"));
+    }
+
+    void testNewModsGoAfterTheHighestPriority() {
+        ModLibrary lib;
+        const QString a = lib.addMod("A", validPakBytes());
+        lib.addMod("B", validPakBytes());
+        const QString c = lib.addMod("C", validPakBytes());
+        QVERIFY(lib.manager.removeMod(a));
+        const QString d = lib.addMod("D", validPakBytes());
+        QVERIFY(lib.manager.getMod(d).priority > lib.manager.getMod(c).priority);
+    }
+
+    void testRenamingAnEnabledModLeavesOnePak() {
+        ModLibrary lib;
+        const QString id = lib.addMod("Old", validPakBytes());
+        QVERIFY(lib.enableNow(id));
+        ModInfo mod = lib.manager.getMod(id);
+        mod.fileName = "New.pak";
+        QVERIFY(lib.manager.updateModMetadata(mod));
+        QCOMPARE(lib.paksFiles(), QStringList{"000_New.pak"});
+        QVERIFY(QFile::exists(lib.storage.filePath("New.pak")));
+        QVERIFY(lib.manager.disableAllMods());
+        QVERIFY(lib.paksFiles().isEmpty());
+
+        // A name that is taken is refused before anything changes.
+        lib.addMod("Taken", validPakBytes());
+        mod = lib.manager.getMod(id);
+        mod.fileName = "Taken.pak";
+        QVERIFY(!lib.manager.updateModMetadata(mod));
+        QCOMPARE(lib.manager.getMod(id).fileName, QStringLiteral("New.pak"));
+    }
+
+#ifdef Q_OS_WIN
+    void testRemovingAModInUseKeepsIt() {
+        ModLibrary lib;
+        const QString id = lib.addMod("A", validPakBytes());
+        QVERIFY(lib.enableNow(id));
+        QFile inUse(lib.paksPath() + "/" + lib.paksFiles().first()); // Windows refuses to delete an open file.
+        QVERIFY(inUse.open(QIODevice::ReadOnly));
+        QVERIFY(!lib.manager.removeMod(id));
+        QVERIFY(lib.manager.getMod(id).enabled);
+        QVERIFY(QFile::exists(lib.storage.filePath("A.pak")));
+        inUse.close();
+        QVERIFY(lib.manager.removeMod(id));
+        QVERIFY(lib.paksFiles().isEmpty());
+    }
+#endif
+
+    void testCancellingADownload() {
+        // Sends part of a file and then nothing, so the download is still running when it is cancelled.
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0;
+        connect(&server, &QTcpServer::newConnection, &server, [&]() {
+            QTcpSocket *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [socket, &requests]() {
+                socket->readAll();
+                ++requests;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nabc");
+            });
+        });
+        const QUrl url(QStringLiteral("http://127.0.0.1:%1/file").arg(server.serverPort()));
+        QTemporaryDir dir;
+
+        const auto cancelsQuietly = [&](auto &client, const QString &path, const auto &start) {
+            QSignalSpy errors(&client, SIGNAL(errorOccurred(QString)));
+            for (int round = 0; round < 2; ++round) {
+                const int before = requests;
+                start(path); // The second one replaces the running download.
+                if (!QTest::qWaitFor([&]() { return requests > before; }, 5000)) {
+                    return false;
+                }
+                QTest::qWait(100);
+            }
+            client.cancelDownload();
+            QTest::qWait(50);
+            return errors.isEmpty();
+        };
+
+        NexusModsClient nexus;
+        QVERIFY(cancelsQuietly(nexus, dir.filePath("nexus"), [&](const QString &path) { nexus.downloadFile(url, path); }));
+        QVERIFY(!QFile::exists(dir.filePath("nexus")));
+
+        ItchClient itch;
+        QVERIFY(cancelsQuietly(itch, dir.filePath("itch"), [&](const QString &path) { itch.downloadFile(url, path); }));
+        QVERIFY(!QFile::exists(dir.filePath("itch")));
+
+        UpdaterService updater("owner", "repo");
+        UpdaterService::Asset asset;
+        asset.downloadUrl = url;
+        asset.sizeBytes = 1000;
+        QVERIFY(cancelsQuietly(updater, dir.filePath("update"),
+                               [&](const QString &path) { updater.downloadAsset(asset, path); }));
+    }
+
+    void testAppFileSwap() {
+        namespace fs = std::filesystem;
+        QTemporaryDir dir;
+        const auto write = [&dir](const QString &name, const QByteArray &data) {
+            const QString path = dir.filePath(name);
+            return QDir().mkpath(QFileInfo(path).path()) && writeAll(path, data);
+        };
+        QVERIFY(write("app/a.txt", "old") && write("app/lib/x.txt", "old") && write("app/lib/gone.txt", "old")
+                && write("app/z.txt", "old") && write("app/mine.txt", "user"));
+        QVERIFY(write("new/a.txt", "new") && write("new/lib/x.txt", "new") && write("new/z.txt", "new"));
+        const fs::path app = dir.filePath("app").toStdU16String();
+        const fs::path next = dir.filePath("new").toStdU16String();
+        const auto log = [](const std::string &message) { qDebug() << message.c_str(); };
+
+        // One file cannot be replaced: everything has to go back to the old version.
+#ifdef Q_OS_WIN
+        QFile blocker(dir.filePath("app/z.txt"));
+        QVERIFY(blocker.open(QIODevice::ReadOnly));
+#else
+        const QString blocker = dir.filePath("new/broken");
+        QVERIFY(QFile::link(dir.filePath("missing"), blocker));
+#endif
+        QVERIFY(!AppFileSwap::replaceAppFiles(app, next, log, 1));
+        QCOMPARE(readAll(dir.filePath("app/a.txt")), QByteArray("old"));
+        QCOMPARE(readAll(dir.filePath("app/lib/x.txt")), QByteArray("old"));
+        QCOMPARE(readAll(dir.filePath("app/lib/gone.txt")), QByteArray("old"));
+        QCOMPARE(readAll(dir.filePath("app/z.txt")), QByteArray("old"));
+        QVERIFY(!fs::exists(app / AppFileSwap::BackupDirName));
+
+#ifdef Q_OS_WIN
+        blocker.close();
+#else
+        QVERIFY(QFile::remove(blocker));
+#endif
+        QVERIFY(AppFileSwap::replaceAppFiles(app, next, log, 1));
+        QCOMPARE(readAll(dir.filePath("app/a.txt")), QByteArray("new"));
+        QCOMPARE(readAll(dir.filePath("app/lib/x.txt")), QByteArray("new"));
+        QCOMPARE(readAll(dir.filePath("app/z.txt")), QByteArray("new"));
+        QVERIFY(!QFile::exists(dir.filePath("app/lib/gone.txt")));
+        QCOMPARE(readAll(dir.filePath("app/mine.txt")), QByteArray("user"));
+        QVERIFY(!fs::exists(app / AppFileSwap::BackupDirName));
     }
 
     void testUpdateCleanup() {

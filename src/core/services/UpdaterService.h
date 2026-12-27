@@ -76,7 +76,6 @@ public:
                             QString repo,
                             QObject* parent = nullptr);
 
-    void setAuthToken(const QString& token);
     void setRepository(const QString& owner, const QString& repo);
     QString owner() const { return m_owner; }
     QString repo() const { return m_repo; }
@@ -140,7 +139,6 @@ private:
 
     QString m_owner;
     QString m_repo;
-    QString m_authToken;
     bool m_includePrereleases = false;
 
     QNetworkAccessManager m_nam;

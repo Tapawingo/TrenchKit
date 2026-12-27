@@ -60,7 +60,6 @@ void NexusModsAuth::onConnected() {
 }
 
 void NexusModsAuth::onTextMessageReceived(const QString &message) {
-    qDebug() << "[NexusAuth] Received message:" << message;
     QJsonDocument doc = QJsonDocument::fromJson(message.toUtf8());
     if (doc.isNull() || !doc.isObject()) {
         qDebug() << "[NexusAuth] Invalid JSON received";

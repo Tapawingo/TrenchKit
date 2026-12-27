@@ -14,7 +14,7 @@ ModUpdateService::ModUpdateService(ModManager *modManager,
 {
     connect(m_nexusClient, &NexusModsClient::modFilesReceived,
             this, &ModUpdateService::onModFilesReceived);
-    connect(m_nexusClient, &NexusModsClient::errorOccurred,
+    connect(m_nexusClient, &NexusModsClient::modFilesFailed,
             this, &ModUpdateService::onError);
 
     m_rateLimitTimer.setSingleShot(true);
@@ -104,8 +104,13 @@ void ModUpdateService::processNextMod() {
     m_nexusClient->getModFiles(mod.nexusModId);
 }
 
-void ModUpdateService::onModFilesReceived(const QList<NexusFileInfo> &files) {
-    if (!m_isChecking || m_currentModIndex >= m_modsToCheck.size()) {
+bool ModUpdateService::isCurrentRequest(const QString &modId) const {
+    return m_isChecking && m_currentModIndex < m_modsToCheck.size()
+        && m_modsToCheck[m_currentModIndex].nexusModId == modId;
+}
+
+void ModUpdateService::onModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files) {
+    if (!isCurrentRequest(modId)) {
         return;
     }
 
@@ -142,8 +147,8 @@ void ModUpdateService::onModFilesReceived(const QList<NexusFileInfo> &files) {
     m_rateLimitTimer.start(RATE_LIMIT_DELAY_MS);
 }
 
-void ModUpdateService::onError(const QString &error) {
-    if (!m_isChecking) {
+void ModUpdateService::onError(const QString &modId, const QString &error) {
+    if (!isCurrentRequest(modId)) {
         return;
     }
 

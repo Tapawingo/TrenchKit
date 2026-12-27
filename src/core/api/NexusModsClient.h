@@ -60,7 +60,11 @@ signals:
     /**
      * @brief Emitted after @c getModFiles() completes with the full file list.
      */
-    void modFilesReceived(QList<NexusFileInfo> files);
+    void modFilesReceived(QString modId, QList<NexusFileInfo> files);
+    /**
+     * @brief Emitted together with @c errorOccurred() when @c getModFiles() fails.
+     */
+    void modFilesFailed(QString modId, QString message);
     /**
      * @brief Emitted after @c getDownloadLink() with the CDN URL.
      */
@@ -87,7 +91,6 @@ private:
 
     QNetworkAccessManager m_nam;
     QPointer<QNetworkReply> m_modInfoReply;
-    QPointer<QNetworkReply> m_filesReply;
     QPointer<QNetworkReply> m_linkReply;
     QPointer<QNetworkReply> m_downloadReply;
 

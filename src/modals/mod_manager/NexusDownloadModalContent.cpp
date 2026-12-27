@@ -293,7 +293,11 @@ void NexusDownloadModalContent::onModInfoReceived(const QString &author, const Q
     m_client->getModFiles(m_currentModId);
 }
 
-void NexusDownloadModalContent::onModFilesReceived(const QList<NexusFileInfo> &files) {
+void NexusDownloadModalContent::onModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files) {
+    if (modId != m_currentModId) {
+        return;
+    }
+
     QList<NexusFileInfo> filtered;
     for (const NexusFileInfo &file : files) {
         if (file.categoryName.toUpper() != "ARCHIVED") {

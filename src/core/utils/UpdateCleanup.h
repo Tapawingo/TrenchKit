@@ -15,7 +15,7 @@
 class UpdateCleanup {
 public:
     /**
-     * @brief Cleans up in the directory containing the running executable.
+     * @brief Cleans up in the per-user data folder, where updates are downloaded by default.
      */
     static void run();
     /**

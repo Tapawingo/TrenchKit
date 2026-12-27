@@ -1,4 +1,5 @@
 #include "UpdaterService.h"
+#include "core/utils/AbortReply.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -104,10 +105,6 @@ UpdaterService::UpdaterService(QString owner, QString repo, QObject* parent)
       m_owner(std::move(owner)),
       m_repo(std::move(repo)) {}
 
-void UpdaterService::setAuthToken(const QString& token) {
-    m_authToken = token;
-}
-
 void UpdaterService::setRepository(const QString& owner, const QString& repo) {
     if (owner.isEmpty() || repo.isEmpty()) {
         return;
@@ -133,9 +130,6 @@ QNetworkRequest UpdaterService::makeRequest(const QUrl& url) const {
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("TrenchKit-Updater"));
     req.setHeader(QNetworkRequest::KnownHeaders::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "application/vnd.github+json");
-    if (!m_authToken.isEmpty()) {
-        req.setRawHeader("Authorization", QByteArray("Bearer ") + m_authToken.toUtf8());
-    }
     req.setTransferTimeout(30000);
     return req;
 }
@@ -154,12 +148,7 @@ void UpdaterService::checkForUpdates() {
         : QUrl(QStringLiteral("https://api.github.com/repos/%1/%2/releases/latest")
                    .arg(m_owner, m_repo));
 
-    if (m_activeReply) {
-        m_activeReply->disconnect(this);
-        m_activeReply->abort();
-        m_activeReply->deleteLater();
-        m_activeReply = nullptr;
-    }
+    abortReply(m_activeReply, this);
 
     m_activeReply = m_nam.get(makeRequest(url));
     connect(m_activeReply, &QNetworkReply::finished, this, [this]() {
@@ -293,11 +282,7 @@ void UpdaterService::startDownload(bool allowResume, bool forceRestart) {
     }
 
     qInfo() << "Updater: starting download for" << m_currentAsset.name;
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
+    abortReply(m_downloadReply, this);
 
     m_downloadFile.close();
     m_resumeFrom = 0;
@@ -419,11 +404,7 @@ void UpdaterService::restartDownloadFromScratch() {
 }
 
 void UpdaterService::cancelDownload() {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
+    abortReply(m_downloadReply, this);
     if (m_downloadFile.isOpen()) {
         m_downloadFile.flush();
         m_downloadFile.close();

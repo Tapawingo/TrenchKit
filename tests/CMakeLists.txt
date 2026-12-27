@@ -12,6 +12,18 @@ qt_add_executable(tests_utilities
   ${CMAKE_SOURCE_DIR}/src/core/models/ModInfo.cpp
   ${CMAKE_SOURCE_DIR}/src/core/managers/ModManager.h
   ${CMAKE_SOURCE_DIR}/src/core/managers/ModManager.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/managers/ProfileManager.h
+  ${CMAKE_SOURCE_DIR}/src/core/managers/ProfileManager.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/models/ProfileInfo.h
+  ${CMAKE_SOURCE_DIR}/src/core/models/ProfileInfo.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/models/NexusFileInfo.h
+  ${CMAKE_SOURCE_DIR}/src/core/models/NexusFileInfo.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/models/ItchUploadInfo.h
+  ${CMAKE_SOURCE_DIR}/src/core/models/ItchUploadInfo.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/api/NexusModsClient.h
+  ${CMAKE_SOURCE_DIR}/src/core/api/NexusModsClient.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.h
+  ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateArchiveExtractor.h
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateArchiveExtractor.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateCleanup.h
@@ -25,6 +37,7 @@ qt_add_executable(tests_utilities
 target_include_directories(tests_utilities
   PRIVATE
     ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/updater
 )
 
 target_compile_definitions(tests_utilities

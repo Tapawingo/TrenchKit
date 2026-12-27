@@ -77,19 +77,17 @@ signals:
     void errorOccurred(QString message);
 
 private slots:
-    void onUploadsReceived(const QList<ItchUploadInfo> &uploads);
-    void onError(const QString &error);
+    void onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads);
+    void onError(const QString &gameId, const QString &error);
 
 private:
     void processNextMod();
+    /// Dialogs share the client, so replies for other ids arrive here too.
+    bool isCurrentRequest(const QString &gameId) const;
     bool isUpdateAvailable(const QDateTime &currentDate, const QDateTime &availableDate) const;
-    void findLatestUpload(const QList<ItchUploadInfo> &uploads,
-                         QString &latestVersion, QString &latestUploadId,
-                         QDateTime &latestDate) const;
     QList<ItchUploadInfo> findCandidateUploads(const QList<ItchUploadInfo> &uploads,
                                                const QDateTime &currentDate,
                                                const QStringList &ignoredUploadIds) const;
-    QString extractVersionFromFilename(const QString &filename) const;
 
     ModManager *m_modManager;
     ItchClient *m_itchClient;

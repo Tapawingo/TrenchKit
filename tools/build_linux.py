@@ -244,7 +244,7 @@ def main() -> int:
 
     # ── 5. Build + package ───────────────────────────────────────────────────
     version       = read_version(project_root)
-    appimage_name = f"TrenchKit-{version}.AppImage"
+    appimage_name = f"TrenchKit-{version}-x86_64.AppImage"  # MainWindow::selectUpdateAssetName() looks for this name
     zip_name      = f"linux-{version}.zip"
     appimage_path = dist_dir / appimage_name
     zip_path      = dist_dir / zip_name

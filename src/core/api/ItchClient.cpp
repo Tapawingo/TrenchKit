@@ -1,4 +1,5 @@
 #include "ItchClient.h"
+#include "core/utils/AbortReply.h"
 #include <QSettings>
 #include <QStringList>
 #include <QNetworkRequest>
@@ -39,10 +40,7 @@ void ItchClient::loadApiKey() {
 }
 
 void ItchClient::getGameId(const QString &creator, const QString &gameName) {
-    if (m_gameIdReply) {
-        m_gameIdReply->abort();
-        m_gameIdReply->deleteLater();
-    }
+    abortReply(m_gameIdReply, this);
 
     // data.json is public, no auth required
     QUrl url(QStringLiteral("https://%1.itch.io/%2/data.json").arg(creator, gameName));
@@ -106,23 +104,17 @@ void ItchClient::getGameId(const QString &creator, const QString &gameName) {
 }
 
 void ItchClient::getGameUploads(const QString &gameId) {
-    if (m_uploadsReply) {
-        m_uploadsReply->abort();
-        m_uploadsReply->deleteLater();
-    }
-
     QUrl url(QStringLiteral("%1/%2/game/%3/uploads")
                 .arg(API_BASE, m_apiKey, gameId));
 
-    m_uploadsReply = m_nam.get(makeRequest(url));
+    // Not aborted by the next call: an update check and a dialog may ask for different ids at the same time.
+    QNetworkReply *reply = m_nam.get(makeRequest(url));
 
-    connect(m_uploadsReply, &QNetworkReply::finished, this, [this]() {
-        if (!m_uploadsReply) {
-            return;
-        }
-
-        QNetworkReply *reply = m_uploadsReply;
-        m_uploadsReply = nullptr;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, gameId]() {
+        const auto fail = [this, &gameId](const QString &message) {
+            emit uploadsFailed(gameId, message);
+            emit errorOccurred(message);
+        };
 
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -130,9 +122,9 @@ void ItchClient::getGameUploads(const QString &gameId) {
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401 || httpStatus == 403) {
                 clearApiKey();
-                emit errorOccurred(QStringLiteral("Invalid API key. Please authenticate again."));
+                fail(QStringLiteral("Invalid API key. Please authenticate again."));
             } else {
-                emit errorOccurred(formatNetworkError(QStringLiteral("Failed to fetch uploads"), reply, body));
+                fail(formatNetworkError(QStringLiteral("Failed to fetch uploads"), reply, body));
             }
             reply->deleteLater();
             return;
@@ -140,7 +132,7 @@ void ItchClient::getGameUploads(const QString &gameId) {
 
         QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject()) {
-            emit errorOccurred(QStringLiteral("Invalid response format from itch.io"));
+            fail(QStringLiteral("Invalid response format from itch.io"));
             reply->deleteLater();
             return;
         }
@@ -155,16 +147,13 @@ void ItchClient::getGameUploads(const QString &gameId) {
             }
         }
 
-        emit uploadsReceived(uploads);
+        emit uploadsReceived(gameId, uploads);
         reply->deleteLater();
     });
 }
 
 void ItchClient::getDownloadLink(const QString &uploadId) {
-    if (m_linkReply) {
-        m_linkReply->abort();
-        m_linkReply->deleteLater();
-    }
+    abortReply(m_linkReply, this);
 
     QUrl url(QStringLiteral("%1/%2/upload/%3/download")
                 .arg(API_BASE, m_apiKey, uploadId));
@@ -215,14 +204,7 @@ void ItchClient::getDownloadLink(const QString &uploadId) {
 }
 
 void ItchClient::downloadFile(const QUrl &url, const QString &savePath) {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-    }
-
-    if (m_downloadFile.isOpen()) {
-        m_downloadFile.close();
-    }
+    cancelDownload();
 
     m_downloadFile.setFileName(savePath);
     if (!m_downloadFile.open(QIODevice::WriteOnly)) {
@@ -273,11 +255,7 @@ void ItchClient::downloadFile(const QUrl &url, const QString &savePath) {
 }
 
 void ItchClient::cancelDownload() {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
+    abortReply(m_downloadReply, this);
 
     if (m_downloadFile.isOpen()) {
         QString filePath = m_downloadFile.fileName();
@@ -329,5 +307,9 @@ QString ItchClient::formatNetworkError(const QString &context,
         parts << QStringLiteral("Response: %1").arg(cleaned);
     }
 
-    return parts.join(QStringLiteral(" - "));
+    QString message = parts.join(QStringLiteral(" - "));
+    if (!m_apiKey.isEmpty()) {
+        message.replace(m_apiKey, QStringLiteral("***")); // The key is part of the URL Qt puts in its error text.
+    }
+    return message;
 }

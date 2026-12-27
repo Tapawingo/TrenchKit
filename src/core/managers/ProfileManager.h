@@ -11,6 +11,7 @@
 #include <QObject>
 #include <QList>
 #include <QString>
+#include <atomic>
 #include <functional>
 
 class ModManager;
@@ -169,6 +170,8 @@ signals:
 private:
     QString getStorageFilePath() const;
     ProfileInfo captureCurrentState() const;
+    /// Stores @p profile under a new id and a free name; returns the id.
+    QString addImportedProfile(ProfileInfo profile);
     /// Disables every mod and applies the profile's load order; returns the ids the profile wants enabled.
     QStringList prepareProfile(const ProfileInfo &profile);
 
@@ -176,6 +179,7 @@ private:
     QString m_storagePath;
     QList<ProfileInfo> m_profiles;
     QString m_activeProfileId;
+    std::atomic_bool m_loadFailed = false; ///< The stored profiles could not be read; they must not be overwritten.
 };
 
 #endif // PROFILEMANAGER_H

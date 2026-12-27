@@ -65,7 +65,7 @@ private slots:
     void onAuthComplete(const QString &apiKey);
     void onAuthFailed(const QString &error);
     void onModInfoReceived(const QString &author, const QString &description, const QString &version);
-    void onModFilesReceived(const QList<NexusFileInfo> &files);
+    void onModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files);
     void onDownloadLinkReceived(const QString &url);
     void onDownloadProgress(qint64 received, qint64 total);
     void onDownloadFinished(const QString &savePath);

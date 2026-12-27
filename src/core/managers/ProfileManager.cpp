@@ -1,6 +1,8 @@
 #include "ProfileManager.h"
 #include "ModManager.h"
+#include "core/utils/UpdateArchiveExtractor.h"
 #include <QPointer>
+#include <QSaveFile>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -13,6 +15,7 @@
 #include <QSet>
 #include <QCryptographicHash>
 #include <QByteArrayView>
+#include <algorithm>
 #include <archive.h>
 #include <archive_entry.h>
 
@@ -140,113 +143,17 @@ bool writeArchiveFile(archive *a,
     return true;
 }
 
-bool extractArchiveToDir(const QString &archivePath, const QString &destDir, QString *error) {
-    archive *a = archive_read_new();
-    archive_read_support_format_all(a);
-    archive_read_support_filter_all(a);
-
-    if (archive_read_open_filename(a, archivePath.toUtf8().constData(), 10240) != ARCHIVE_OK) {
-        if (error) {
-            *error = QString("Failed to open archive: %1").arg(archive_error_string(a));
-        }
-        archive_read_free(a);
-        return false;
-    }
-
-    QDir root(destDir);
-    if (!root.exists() && !root.mkpath(".")) {
-        if (error) {
-            *error = "Failed to create extraction directory.";
-        }
-        archive_read_free(a);
-        return false;
-    }
-
-    archive_entry *entry = nullptr;
-    while (archive_read_next_header(a, &entry) == ARCHIVE_OK) {
-        const char *entryName = archive_entry_pathname(entry);
-        if (!entryName) {
-            continue;
-        }
-
-        QString entryPath = QDir::cleanPath(QString::fromUtf8(entryName));
-        if (entryPath.isEmpty()
-            || entryPath.startsWith("..")
-            || entryPath.contains(":")
-            || entryPath.startsWith("/")) {
-            archive_read_data_skip(a);
-            continue;
-        }
-
-        const QStringList parts = entryPath.split('/', Qt::SkipEmptyParts);
-        bool hasTraversal = false;
-        for (const QString &part : parts) {
-            if (part == "..") {
-                hasTraversal = true;
-                break;
-            }
-        }
-        if (hasTraversal) {
-            archive_read_data_skip(a);
-            continue;
-        }
-
-        const QString outputPath = root.filePath(entryPath);
-        if (archive_entry_filetype(entry) == AE_IFDIR) {
-            root.mkpath(outputPath);
-            continue;
-        }
-
-        QFileInfo outInfo(outputPath);
-        if (!root.mkpath(outInfo.path())) {
-            if (error) {
-                *error = "Failed to create extraction directory.";
-            }
-            archive_read_free(a);
-            return false;
-        }
-
-        QFile outFile(outputPath);
-        if (!outFile.open(QIODevice::WriteOnly)) {
-            if (error) {
-                *error = "Failed to write extracted file.";
-            }
-            archive_read_free(a);
-            return false;
-        }
-
-        const void *buff = nullptr;
-        size_t size = 0;
-        int64_t offset = 0;
-        int readResult = ARCHIVE_OK;
-
-        while ((readResult = archive_read_data_block(a, &buff, &size, &offset)) == ARCHIVE_OK) {
-            const qint64 written = outFile.write(static_cast<const char*>(buff),
-                                                 static_cast<qint64>(size));
-            if (written != static_cast<qint64>(size)) {
-                if (error) {
-                    *error = "Failed to write extracted file.";
-                }
-                outFile.close();
-                archive_read_free(a);
-                return false;
-            }
-        }
-
-        outFile.close();
-
-        if (readResult != ARCHIVE_EOF) {
-            if (error) {
-                *error = QString("Failed to read archive entry: %1")
-                    .arg(archive_error_string(a));
-            }
-            archive_read_free(a);
-            return false;
-        }
-    }
-
-    archive_read_free(a);
-    return true;
+/// Copies what the exporting side knew about a mod; the caller decides on the name.
+void applyMetadata(ModInfo &mod, const ModInfo &meta) {
+    mod.description = meta.description;
+    mod.nexusModId = meta.nexusModId;
+    mod.nexusFileId = meta.nexusFileId;
+    mod.nexusUrl = meta.nexusUrl;
+    mod.itchGameId = meta.itchGameId;
+    mod.itchUrl = meta.itchUrl;
+    mod.version = meta.version;
+    mod.author = meta.author;
+    mod.uploadDate = meta.uploadDate;
 }
 } // namespace
 
@@ -597,7 +504,12 @@ bool ProfileManager::exportProfile(const QString &profileId, const QString &file
 
     archive *a = archive_write_new();
     archive_write_set_format_zip(a);
-    if (archive_write_open_filename(a, archivePath.toUtf8().constData()) != ARCHIVE_OK) {
+#ifdef _WIN32
+    const int openResult = archive_write_open_filename_w(a, reinterpret_cast<const wchar_t *>(archivePath.utf16()));
+#else
+    const int openResult = archive_write_open_filename(a, archivePath.toUtf8().constData());
+#endif
+    if (openResult != ARCHIVE_OK) {
         emit errorOccurred(QString("Failed to create archive: %1").arg(archive_error_string(a)));
         archive_write_free(a);
         return false;
@@ -634,6 +546,25 @@ bool ProfileManager::exportProfile(const QString &profileId, const QString &file
     return true;
 }
 
+QString ProfileManager::addImportedProfile(ProfileInfo profile) {
+    profile.id = ProfileInfo::generateId();
+
+    const QString baseName = profile.name;
+    for (int suffix = 1; std::ranges::any_of(m_profiles, [&profile](const ProfileInfo &existing) {
+             return existing.name == profile.name;
+         }); ++suffix) {
+        profile.name = baseName + QString(" (%1)").arg(suffix);
+    }
+
+    m_profiles.append(profile);
+    saveProfiles();
+    emit profileCreated(profile.id);
+    emit profilesChanged();
+
+    qDebug() << "Imported profile:" << profile.name;
+    return profile.id;
+}
+
 bool ProfileManager::importProfile(const QString &filePath, QString &importedProfileId,
                                    ImportConflictResolver resolver) {
     if (filePath.endsWith(".json", Qt::CaseInsensitive)) {
@@ -660,33 +591,7 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
 
     ProfileInfo profile = ProfileInfo::fromJson(rootObj["profile"].toObject());
 
-    profile.id = ProfileInfo::generateId();
-
-    QString baseName = profile.name;
-    int suffix = 1;
-    while (true) {
-        bool nameExists = false;
-        for (const ProfileInfo &existing : m_profiles) {
-            if (existing.name == profile.name) {
-                nameExists = true;
-                break;
-            }
-        }
-
-        if (!nameExists) break;
-
-        profile.name = baseName + QString(" (%1)").arg(suffix);
-        suffix++;
-    }
-
-    m_profiles.append(profile);
-    importedProfileId = profile.id;
-
-    saveProfiles();
-    emit profileCreated(profile.id);
-    emit profilesChanged();
-
-    qDebug() << "Imported profile:" << profile.name;
+    importedProfileId = addImportedProfile(profile);
     return true;
     }
 
@@ -702,7 +607,7 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
     }
 
     QString error;
-    if (!extractArchiveToDir(filePath, tempDir.path(), &error)) {
+    if (!UpdateArchiveExtractor::extractArchive(filePath, tempDir.path(), &error)) {
         emit errorOccurred(error);
         return false;
     }
@@ -827,15 +732,7 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
                 if (!meta.name.isEmpty()) {
                     updated.name = meta.name;
                 }
-                updated.description = meta.description;
-                updated.nexusModId = meta.nexusModId;
-                updated.nexusFileId = meta.nexusFileId;
-                updated.nexusUrl = meta.nexusUrl;
-                updated.itchGameId = meta.itchGameId;
-                updated.itchUrl = meta.itchUrl;
-                updated.version = meta.version;
-                updated.author = meta.author;
-                updated.uploadDate = meta.uploadDate;
+                applyMetadata(updated, meta);
                 m_modManager->updateModMetadata(updated);
 
                 idMap.insert(config.modId, existingMod.id);
@@ -843,121 +740,28 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
             }
         }
 
-        if (existingMod.id.isEmpty()) {
-        const QList<ModInfo> beforeMods = m_modManager->getMods();
-        if (!m_modManager->addMod(pakPath, {
-                .nexusModId = meta.nexusModId,
-                .nexusFileId = meta.nexusFileId,
-                .nexusUrl = meta.nexusUrl,
-                .author = meta.author,
-                .description = meta.description,
-                .version = meta.version,
-                .itchGameId = meta.itchGameId,
-                .itchUrl = meta.itchUrl,
-                .uploadDate = meta.uploadDate
-            })) {
+        // A conflicting mod that is kept twice needs a file name of its own.
+        QString duplicateName;
+        if (!existingMod.id.isEmpty()) {
+            const QFileInfo metaFile(meta.fileName);
+            int suffix = 1;
+            do {
+                duplicateName = QString("%1_dup%2").arg(metaFile.completeBaseName()).arg(suffix++);
+            } while (existingFileNames.contains((duplicateName + "." + metaFile.suffix()).toLower()));
+        }
+
+        if (!m_modManager->addMod(pakPath, {.name = duplicateName})) {
             return false;
         }
 
-        QList<ModInfo> afterMods = m_modManager->getMods();
-        ModInfo added;
-        if (afterMods.size() > beforeMods.size()) {
-            QSet<QString> beforeIds;
-            for (const ModInfo &mod : beforeMods) {
-                beforeIds.insert(mod.id);
-            }
-            for (const ModInfo &mod : afterMods) {
-                if (!beforeIds.contains(mod.id)) {
-                    added = mod;
-                    break;
-                }
-            }
+        ModInfo added = m_modManager->getMods().last();
+        if (!duplicateName.isEmpty()) {
+            added.name = duplicateName;
+        } else if (!meta.name.isEmpty()) {
+            added.name = meta.name;
         }
-        if (added.id.isEmpty()) {
-            emit errorOccurred("Failed to map imported mod metadata");
-            return false;
-        }
-
-        ModInfo updated = added;
-        if (!meta.name.isEmpty()) {
-            updated.name = meta.name;
-        }
-        updated.description = meta.description;
-        updated.nexusModId = meta.nexusModId;
-        updated.nexusFileId = meta.nexusFileId;
-        updated.nexusUrl = meta.nexusUrl;
-        updated.itchGameId = meta.itchGameId;
-        updated.itchUrl = meta.itchUrl;
-        updated.version = meta.version;
-        updated.author = meta.author;
-        updated.uploadDate = meta.uploadDate;
-        m_modManager->updateModMetadata(updated);
-
-        existingFileNames.insert(added.fileName.toLower());
-        idMap.insert(config.modId, added.id);
-        continue;
-    }
-
-    QString modName = QFileInfo(meta.fileName).completeBaseName();
-        QString extension = QFileInfo(meta.fileName).suffix();
-        int suffix = 1;
-        QString candidateName;
-        do {
-            candidateName = QString("%1_dup%2").arg(modName).arg(suffix);
-            const QString candidateFile = (candidateName + "." + extension).toLower();
-            if (!existingFileNames.contains(candidateFile)) {
-                break;
-            }
-            suffix++;
-        } while (true);
-
-        const QList<ModInfo> beforeMods = m_modManager->getMods();
-        if (!m_modManager->addMod(pakPath, {
-                .name = candidateName,
-                .nexusModId = meta.nexusModId,
-                .nexusFileId = meta.nexusFileId,
-                .nexusUrl = meta.nexusUrl,
-                .author = meta.author,
-                .description = meta.description,
-                .version = meta.version,
-                .itchGameId = meta.itchGameId,
-                .itchUrl = meta.itchUrl,
-                .uploadDate = meta.uploadDate
-            })) {
-            return false;
-        }
-
-        QList<ModInfo> afterMods = m_modManager->getMods();
-        ModInfo added;
-        if (afterMods.size() > beforeMods.size()) {
-            QSet<QString> beforeIds;
-            for (const ModInfo &mod : beforeMods) {
-                beforeIds.insert(mod.id);
-            }
-            for (const ModInfo &mod : afterMods) {
-                if (!beforeIds.contains(mod.id)) {
-                    added = mod;
-                    break;
-                }
-            }
-        }
-        if (added.id.isEmpty()) {
-            emit errorOccurred("Failed to map imported mod metadata");
-            return false;
-        }
-
-        ModInfo updated = added;
-        updated.name = candidateName;
-        updated.description = meta.description;
-        updated.nexusModId = meta.nexusModId;
-        updated.nexusFileId = meta.nexusFileId;
-        updated.nexusUrl = meta.nexusUrl;
-        updated.itchGameId = meta.itchGameId;
-        updated.itchUrl = meta.itchUrl;
-        updated.version = meta.version;
-        updated.author = meta.author;
-        updated.uploadDate = meta.uploadDate;
-        m_modManager->updateModMetadata(updated);
+        applyMetadata(added, meta);
+        m_modManager->updateModMetadata(added);
 
         existingFileNames.insert(added.fileName.toLower());
         idMap.insert(config.modId, added.id);
@@ -971,33 +775,7 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
         }
     }
     profile.modConfigs = remappedConfigs;
-    profile.id = ProfileInfo::generateId();
-
-    QString baseName = profile.name;
-    int suffix = 1;
-    while (true) {
-        bool nameExists = false;
-        for (const ProfileInfo &existing : m_profiles) {
-            if (existing.name == profile.name) {
-                nameExists = true;
-                break;
-            }
-        }
-
-        if (!nameExists) break;
-
-        profile.name = baseName + QString(" (%1)").arg(suffix);
-        suffix++;
-    }
-
-    m_profiles.append(profile);
-    importedProfileId = profile.id;
-
-    saveProfiles();
-    emit profileCreated(profile.id);
-    emit profilesChanged();
-
-    qDebug() << "Imported profile:" << profile.name;
+    importedProfileId = addImportedProfile(profile);
     return true;
 }
 
@@ -1005,7 +783,15 @@ bool ProfileManager::loadProfiles() {
     QString filePath = getStorageFilePath();
     QFile file(filePath);
 
+    // Until a load succeeds nothing is saved, so an unreadable file is not replaced by an empty one.
+    m_loadFailed = true;
+
     if (!file.open(QIODevice::ReadOnly)) {
+        if (file.exists()) {
+            emit errorOccurred(tr("The profiles could not be read: %1").arg(filePath));
+            return false;
+        }
+        m_loadFailed = false;
         qDebug() << "No profiles file found, starting fresh";
         return true;
     }
@@ -1015,9 +801,10 @@ bool ProfileManager::loadProfiles() {
 
     QJsonDocument doc = QJsonDocument::fromJson(data);
     if (!doc.isObject()) {
-        emit errorOccurred("Invalid profiles file format");
+        emit errorOccurred(tr("The profiles could not be read: %1").arg(filePath));
         return false;
     }
+    m_loadFailed = false;
 
     QJsonObject rootObj = doc.object();
     QJsonArray profilesArray = rootObj["profiles"].toArray();
@@ -1035,6 +822,12 @@ bool ProfileManager::loadProfiles() {
 }
 
 bool ProfileManager::saveProfiles() {
+    if (m_loadFailed) {
+        emit errorOccurred(tr("Profiles were not saved because the stored ones could not be read: %1")
+                               .arg(getStorageFilePath()));
+        return false;
+    }
+
     QJsonArray profilesArray;
     for (const ProfileInfo &profile : m_profiles) {
         profilesArray.append(profile.toJson());
@@ -1046,15 +839,12 @@ bool ProfileManager::saveProfiles() {
 
     QJsonDocument doc(rootObj);
     QString filePath = getStorageFilePath();
-    QFile file(filePath);
+    QSaveFile file(filePath);
 
-    if (!file.open(QIODevice::WriteOnly)) {
+    if (!file.open(QIODevice::WriteOnly) || file.write(doc.toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
         emit errorOccurred("Failed to save profiles");
         return false;
     }
-
-    file.write(doc.toJson(QJsonDocument::Indented));
-    file.close();
 
     qDebug() << "Saved" << m_profiles.size() << "profiles";
     return true;

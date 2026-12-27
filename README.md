@@ -192,7 +192,7 @@ On some platforms this is handled automatically by your packaging system; on oth
 
 ## Mod Safety & Disclaimer
 - TrenchKit does **not** modify game files directly without your consent
-- Backups are created before any destructive operation
+- Backups are created only when you click **Create Backup**; make one before larger changes
 - Mods are loaded at your own risk
 - This tool does **not** bypass anti-cheat or DRM
 

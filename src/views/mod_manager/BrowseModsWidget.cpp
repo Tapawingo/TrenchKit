@@ -309,8 +309,8 @@ void BrowseModsWidget::onItchGameIdReceived(const QString &gameId, const QString
     m_itchClient->getGameUploads(gameId);
 }
 
-void BrowseModsWidget::onItchUploadsReceived(const QList<ItchUploadInfo> &uploads) {
-    if (m_pendingItchFilePath.isEmpty()) {
+void BrowseModsWidget::onItchUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads) {
+    if (m_pendingItchFilePath.isEmpty() || gameId != m_pendingItchGameId) {
         return;
     }
 

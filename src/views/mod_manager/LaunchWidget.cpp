@@ -15,6 +15,11 @@
 #include <QDir>
 #include <QFile>
 #include <QTimer>
+#include <QSettings>
+
+namespace {
+const QString kPendingRestoreKey = QStringLiteral("launcher/modsToRestore");
+}
 
 LaunchWidget::LaunchWidget(QWidget *parent)
     : QWidget(parent)
@@ -150,7 +155,10 @@ void LaunchWidget::onLaunchWithoutMods() {
 
     auto launchGame = [this, exePath, enabledModIds]() {
         if (!enabledModIds.isEmpty()) {
-            m_modsToRestore = enabledModIds;
+            m_modsToRestore += enabledModIds;
+            m_modsToRestore.removeDuplicates();
+            // Kept on disk too: TrenchKit may be closed before the game is.
+            QSettings("TrenchKit", "FoxholeModManager").setValue(kPendingRestoreKey, m_modsToRestore);
             for (const QString &modId : enabledModIds) {
                 m_modManager->disableMod(modId);
             }
@@ -161,24 +169,13 @@ void LaunchWidget::onLaunchWithoutMods() {
         m_launchTimer.start();
         emit gameLaunched(false);
 #else
-        if (m_gameProcess) {
-            m_gameProcess->deleteLater();
-        }
-
-        m_gameProcess = new QProcess(this);
-        m_gameProcess->setWorkingDirectory(m_foxholeInstallPath);
-        m_gameProcess->setProgram(exePath);
-
-        connect(m_gameProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                this, &LaunchWidget::onGameProcessFinished);
-
-        m_gameProcess->start();
-
-        if (!m_gameProcess->waitForStarted(5000)) {
+        // Detached, so closing TrenchKit does not end the game.
+        if (!QProcess::startDetached(exePath, QStringList(), m_foxholeInstallPath, &m_gamePid)) {
             emit errorOccurred(tr("Failed to launch Foxhole"));
 
-            restoreMods(m_modsToRestore, {});
+            const QStringList modIds = m_modsToRestore;
             m_modsToRestore.clear();
+            restoreMods(modIds, {});
         } else {
             m_launchTimer.start();
             m_waitingForGameStart = false;
@@ -201,7 +198,8 @@ void LaunchWidget::onLaunchWithoutMods() {
                     MessageModal::Cancel
                 );
                 connect(m_waitingModal, &MessageModal::finished, this, [this]() {
-                    if (m_waitingForGameStart || m_waitingForGameExit) {
+                    // The dialog is also closed when the game has started; only the user closing it is a cancel.
+                    if (m_waitingForGameStart) {
                         cancelWaitingForGameStart();
                     }
                 });
@@ -230,19 +228,26 @@ void LaunchWidget::onLaunchWithoutMods() {
     }
 }
 
-void LaunchWidget::onGameProcessFinished(int exitCode, QProcess::ExitStatus exitStatus) {
-    Q_UNUSED(exitCode);
-    Q_UNUSED(exitStatus);
+void LaunchWidget::resumePendingRestore() {
+    if (!m_modManager || !m_modsToRestore.isEmpty()) {
+        return;
+    }
 
+    QSettings settings("TrenchKit", "FoxholeModManager");
+    for (const QString &modId : settings.value(kPendingRestoreKey).toStringList()) {
+        const ModInfo mod = m_modManager->getMod(modId);
+        if (!mod.id.isEmpty() && !mod.enabled) {
+            m_modsToRestore.append(modId);
+        }
+    }
     if (m_modsToRestore.isEmpty()) {
+        settings.remove(kPendingRestoreKey);
         return;
     }
 
-    if (m_waitingForGameStart || m_waitingForGameExit) {
-        return;
-    }
-
-    restoreDisabledMods();
+    // The game may still be running from last time; the poll restores once it is gone.
+    m_waitingForGameExit = true;
+    startGamePolling();
 }
 
 QString LaunchWidget::getFoxholeExecutablePath() const {
@@ -348,6 +353,7 @@ void LaunchWidget::restoreMods(const QStringList &modIds, std::function<void(int
         return m_modManager->setModsEnabledAsync(modIds, true, this,
             [modIds, onDone, done](const ModManager::EnableOutcome &outcome) {
             done();
+            QSettings("TrenchKit", "FoxholeModManager").remove(kPendingRestoreKey);
             if (onDone) {
                 onDone(outcome.ok() ? static_cast<int>(modIds.size()) : outcome.enabled);
             }
@@ -363,12 +369,14 @@ void LaunchWidget::cancelWaitingForGameStart() {
         m_waitingModal->reject();
         m_waitingModal = nullptr;
     }
-    if (m_gameProcess && m_gameProcess->state() != QProcess::NotRunning) {
-        m_gameProcess->terminate();
-        if (!m_gameProcess->waitForFinished(2000)) {
-            m_gameProcess->kill();
-        }
+#ifdef Q_OS_WIN
+    if (m_gamePid > 0) {
+        // The name is checked too: Windows may have given the id to another program since.
+        QProcess::execute("taskkill", {"/F", "/FI", QString("PID eq %1").arg(m_gamePid), "/FI",
+                                       "IMAGENAME eq " + QFileInfo(getFoxholeExecutablePath()).fileName()});
+        m_gamePid = 0;
     }
+#endif
     restoreDisabledMods();
 }
 
