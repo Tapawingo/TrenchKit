@@ -12,8 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
     libxcb-xinerama0 libxcb-xfixes0 libxcb-sync1 libxcb-util1 \
     wget file patchelf \
-    zip imagemagick \
-    libbz2-dev liblzma-dev liblz4-dev libzstd-dev \
+    zip unzip curl tar pkg-config imagemagick \
     libnss3 libnspr4 libxcomposite1 libxdamage1 libxrandr2 libxtst6 \
     libxshmfence1 libxfixes3 libxcursor1 libgbm1 libdrm2 \
     libpango-1.0-0 libcairo2 libasound2 libatk1.0-0 libatk-bridge2.0-0 libcups2 \
@@ -21,3 +20,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # cmake from pip: apt on Ubuntu 22.04 ships 3.22, project requires 3.24+
 RUN pip3 install --no-cache-dir cmake aqtinstall
+
+# Copied first so changing the pinned baseline refreshes the clone, which must contain that commit.
+COPY vcpkg.json /opt/vcpkg.json
+RUN git clone https://github.com/microsoft/vcpkg.git /opt/vcpkg \
+    && /opt/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+ENV VCPKG_ROOT=/opt/vcpkg

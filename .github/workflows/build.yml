@@ -24,27 +24,17 @@ jobs:
       if: runner.os == 'Windows'
       uses: ilammy/msvc-dev-cmd@v1
 
-    - name: Cache Qt and vcpkg packages (Windows)
-      if: runner.os == 'Windows'
+    - name: Cache Qt and vcpkg packages
       uses: actions/cache@v4
       with:
         path: |
           ${{ runner.temp }}/Qt
           ~/AppData/Local/vcpkg/archives
-        key: windows-deps-${{ matrix.build_type }}-${{ hashFiles('vcpkg.json', 'tools/setup.py') }}
+          ~/.cache/vcpkg/archives
+        key: ${{ runner.os }}-deps-${{ matrix.build_type }}-${{ hashFiles('vcpkg.json', 'tools/setup.py') }}
 
-    - name: Install Qt and vcpkg (Windows)
-      if: runner.os == 'Windows'
-      run: python tools/setup.py --qt-dir "$env:RUNNER_TEMP/Qt" --vcpkg-dir "$env:RUNNER_TEMP/vcpkg"
-
-    - name: Install Qt (Linux)
-      if: runner.os == 'Linux'
-      uses: jurplel/install-qt-action@v4
-      with:
-        version: '6.10.1'
-        modules: 'qtwebsockets qtwebengine qtwebchannel qtpositioning'
-        cache: true
-        setup-python: false
+    - name: Install Qt and vcpkg
+      run: python tools/setup.py --qt-dir "${{ runner.temp }}/Qt" --vcpkg-dir "${{ runner.temp }}/vcpkg"
 
     - name: Install Ninja (Windows)
       if: runner.os == 'Windows'
@@ -61,17 +51,11 @@ jobs:
           libpango-1.0-0 libcairo2 libasound2t64 libatk1.0-0t64 \
           libatk-bridge2.0-0t64 libcups2t64
 
-    - name: Configure CMake (Windows)
-      if: runner.os == 'Windows'
-      run: |
-        $env:VCPKG_ROOT = "$env:RUNNER_TEMP/vcpkg"
-        $env:QT_ROOT_DIR = (Resolve-Path "$env:RUNNER_TEMP/Qt/*/msvc2022_64").Path
-        cmake --preset windows-${{ matrix.build_type == 'Debug' && 'debug' || 'release' }} -B build/${{ matrix.build_type }}
-
-    - name: Configure CMake (Linux)
-      if: runner.os == 'Linux'
-      run: |
-        cmake -S . -B build/${{ matrix.build_type }} -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+    - name: Configure CMake
+      env:
+        VCPKG_ROOT: ${{ runner.temp }}/vcpkg
+        QT_ROOT_DIR: ${{ runner.temp }}/Qt/6.10.1/${{ runner.os == 'Windows' && 'msvc2022_64' || 'gcc_64' }}
+      run: cmake --preset ${{ matrix.build_type == 'Debug' && 'debug' || 'release' }} -B build/${{ matrix.build_type }}
 
     - name: Build
       run: |

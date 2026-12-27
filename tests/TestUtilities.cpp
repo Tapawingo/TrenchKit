@@ -360,6 +360,7 @@ private slots:
         QTest::newRow("tar.bz2") << "mod.tar.bz2";
         QTest::newRow("tar.xz") << "mod.tar.xz";
         QTest::newRow("zip (deflate)") << "mod_deflate.zip";
+        QTest::newRow("zip (zstd)") << "mod_zstd.zip";
     }
 
     void testArchiveExtractorOtherFormats() {

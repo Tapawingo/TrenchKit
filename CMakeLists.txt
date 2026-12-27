@@ -4,6 +4,11 @@ include(cmake/version.cmake)
 
 # vcpkg's DLL copying races with the Qt deploy steps under parallel links; its libraries are static here anyway.
 set(VCPKG_APPLOCAL_DEPS OFF)
+# Static libraries with the shared CRT that Qt needs; the default Windows triplet builds DLLs.
+if(CMAKE_HOST_WIN32)
+  set(VCPKG_TARGET_TRIPLET x64-windows-static-md CACHE STRING "")
+  set(VCPKG_HOST_TRIPLET x64-windows-static-md CACHE STRING "")
+endif()
 
 project(TrenchKit
   VERSION ${TRENCHKIT_VERSION_MAJOR}.${TRENCHKIT_VERSION_MINOR}.${TRENCHKIT_VERSION_PATCH}
@@ -48,14 +53,8 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 6.5 REQUIRED COMPONENTS
   Widgets Network Concurrent Test WebSockets WebEngineWidgets WebChannel Positioning LinguistTools)
 
-# vcpkg.json lists these for Windows. Linux still builds them in-tree until its Docker build moves to vcpkg.
-if(WIN32)
-  find_package(zip CONFIG REQUIRED)
-  find_package(LibArchive REQUIRED)
-  set(TRENCHKIT_ARCHIVE_LIBS zip::zip LibArchive::LibArchive)
-else()
-  include(cmake/fetch_archive_libs.cmake)
-endif()
+find_package(zip CONFIG REQUIRED)
+find_package(LibArchive REQUIRED)
 
 qt_standard_project_setup()
 

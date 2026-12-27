@@ -7,10 +7,8 @@ BUILD_LINUX_ARGS=
 
 ifeq ($(OS),Windows_NT)
 EXE_EXT = .exe
-PRESET_PREFIX = windows-
 else
 EXE_EXT =
-PRESET_PREFIX =
 endif
 
 .PHONY: all configure-debug configure-release build-debug build-release package-release package-release-no-installer package-release-require-installer package-linux-release test test-debug run-debug run-release translations-template clean
@@ -18,10 +16,10 @@ endif
 all: build-debug
 
 configure-debug:
-	cmake --preset $(PRESET_PREFIX)debug
+	cmake --preset debug
 
 configure-release:
-	cmake --preset $(PRESET_PREFIX)release
+	cmake --preset release
 
 build-debug: configure-debug
 	cmake --build $(BUILD_DIR_DEBUG)

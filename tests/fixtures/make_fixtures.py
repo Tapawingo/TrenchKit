@@ -1,6 +1,6 @@
 """Regenerates the archive fixtures used by tests_utilities.
 
-Needs 7-Zip on PATH (or at "C:/Program Files/7-Zip/7z.exe") for the .7z fixtures.
+Needs Python 3.14+ (zstd) and 7-Zip on PATH (or at "C:/Program Files/7-Zip/7z.exe") for the .7z fixtures.
 The .rar fixture is written by hand (RAR5, "store" method) because RAR creators
 are not freely available; it is verified with `7z t` and libarchive.
 """
@@ -126,8 +126,9 @@ def main():
             info.mtime = 0
             tar.addfile(info, io.BytesIO(pak))
 
-    with zipfile.ZipFile(os.path.join(HERE, "mod_deflate.zip"), "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr(zipfile.ZipInfo("Mods/Fixture.pak", (2020, 1, 1, 0, 0, 0)), pak)
+    for method, name in ((zipfile.ZIP_DEFLATED, "mod_deflate.zip"), (zipfile.ZIP_ZSTANDARD, "mod_zstd.zip")):
+        with zipfile.ZipFile(os.path.join(HERE, name), "w", method) as z:
+            z.writestr(zipfile.ZipInfo("Mods/Fixture.pak", (2020, 1, 1, 0, 0, 0)), pak, method)
 
     make_solid_fixtures()
 

@@ -7,7 +7,7 @@
     {
       "name": "libarchive",
       "default-features": false,
-      "features": [ "bzip2", "lzma" ]
+      "features": [ "bzip2", "lzma", "zstd" ]
     }
   ]
 }
