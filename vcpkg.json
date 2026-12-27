@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "trenchkit",
+  "builtin-baseline": "42b4d1e6837c17c1208345c539dc3589fa184084",
+  "dependencies": [
+    "kubazip",
+    {
+      "name": "libarchive",
+      "default-features": false,
+      "features": [ "bzip2", "lzma" ]
+    }
+  ]
+}

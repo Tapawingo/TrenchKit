@@ -2,14 +2,15 @@
 
 BUILD_DIR_DEBUG=build/debug
 BUILD_DIR_RELEASE=build/release
-GENERATOR=Ninja
 PACKAGE_RELEASE_ARGS=
 BUILD_LINUX_ARGS=
 
 ifeq ($(OS),Windows_NT)
 EXE_EXT = .exe
+PRESET_PREFIX = windows-
 else
 EXE_EXT =
+PRESET_PREFIX =
 endif
 
 .PHONY: all configure-debug configure-release build-debug build-release package-release package-release-no-installer package-release-require-installer package-linux-release test test-debug run-debug run-release translations-template clean
@@ -17,10 +18,10 @@ endif
 all: build-debug
 
 configure-debug:
-	cmake -S . -B $(BUILD_DIR_DEBUG) -G $(GENERATOR) -DCMAKE_BUILD_TYPE=Debug
+	cmake --preset $(PRESET_PREFIX)debug
 
 configure-release:
-	cmake -S . -B $(BUILD_DIR_RELEASE) -G $(GENERATOR) -DCMAKE_BUILD_TYPE=Release
+	cmake --preset $(PRESET_PREFIX)release
 
 build-debug: configure-debug
 	cmake --build $(BUILD_DIR_DEBUG)

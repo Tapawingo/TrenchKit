@@ -181,8 +181,7 @@ target_link_libraries(TrenchKit
     Qt6::Concurrent
     Qt6::WebSockets
     Qt6::WebEngineWidgets
-    zip
-    archive_static
+    ${TRENCHKIT_ARCHIVE_LIBS}
 )
 
 target_include_directories(TrenchKit
@@ -252,17 +251,6 @@ add_custom_command(TARGET TrenchKit POST_BUILD
 
 # Windows-specific runtime dependencies
 if(WIN32)
-    # Copy zip DLL if it exists
-    set(ZIP_DLL_PATH "${CMAKE_BINARY_DIR}/_deps/zip-build/libzip.dll")
-    if(EXISTS "${ZIP_DLL_PATH}")
-        add_custom_command(TARGET TrenchKit POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${ZIP_DLL_PATH}"
-                $<TARGET_FILE_DIR:TrenchKit>
-            COMMENT "Copying libzip.dll to output directory"
-        )
-    endif()
-
     # Qt WebEngine pulls in dozens of transitive DLLs (Quick, Qml, ANGLE, ...) plus
     # QtWebEngineProcess.exe and its resources/translations, so hand-listing them the way
     # the platform plugin and MinGW runtime used to be is no longer practical (MinGW kits

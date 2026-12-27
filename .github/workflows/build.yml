@@ -24,17 +24,18 @@ jobs:
       if: runner.os == 'Windows'
       uses: ilammy/msvc-dev-cmd@v1
 
-    - name: Install Qt (Windows)
+    - name: Cache Qt and vcpkg packages (Windows)
       if: runner.os == 'Windows'
-      uses: jurplel/install-qt-action@v4
+      uses: actions/cache@v4
       with:
-        version: '6.10.1'
-        host: 'windows'
-        target: 'desktop'
-        arch: 'win64_msvc2022_64'
-        modules: 'qtwebsockets qtwebengine qtwebchannel qtpositioning'
-        cache: true
-        setup-python: false
+        path: |
+          ${{ runner.temp }}/Qt
+          ~/AppData/Local/vcpkg/archives
+        key: windows-deps-${{ matrix.build_type }}-${{ hashFiles('vcpkg.json', 'tools/setup.py') }}
+
+    - name: Install Qt and vcpkg (Windows)
+      if: runner.os == 'Windows'
+      run: python tools/setup.py --qt-dir "$env:RUNNER_TEMP/Qt" --vcpkg-dir "$env:RUNNER_TEMP/vcpkg"
 
     - name: Install Qt (Linux)
       if: runner.os == 'Linux'
@@ -60,7 +61,15 @@ jobs:
           libpango-1.0-0 libcairo2 libasound2t64 libatk1.0-0t64 \
           libatk-bridge2.0-0t64 libcups2t64
 
-    - name: Configure CMake
+    - name: Configure CMake (Windows)
+      if: runner.os == 'Windows'
+      run: |
+        $env:VCPKG_ROOT = "$env:RUNNER_TEMP/vcpkg"
+        $env:QT_ROOT_DIR = (Resolve-Path "$env:RUNNER_TEMP/Qt/*/msvc2022_64").Path
+        cmake --preset windows-${{ matrix.build_type == 'Debug' && 'debug' || 'release' }} -B build/${{ matrix.build_type }}
+
+    - name: Configure CMake (Linux)
+      if: runner.os == 'Linux'
       run: |
         cmake -S . -B build/${{ matrix.build_type }} -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
 

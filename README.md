@@ -116,27 +116,36 @@ To download mods from Itch.io, you need an API key:
   MinGW kit
 - CMake 3.24+
 - Ninja
-- Qt 6.5+, with the **WebEngineWidgets**, **WebChannel** and **Positioning** modules installed
-  alongside the usual Widgets/Network/Concurrent/WebSockets ones (the Qt Maintenance Tool or
-  `aqt install-qt ... -m qtwebengine qtwebchannel qtpositioning` add them to an existing kit)
+- Python 3.9+ and Git
+- Qt 6.5+ with WebEngineWidgets, WebChannel, Positioning and WebSockets (installed by `tools/setup.py` on Windows)
 - Platform-specific TLS libraries:
   - **Windows**: Built-in (Schannel)
   - **Linux**: OpenSSL 1.1.x or 3.x (`libssl-dev` on Debian/Ubuntu, `openssl-devel` on Fedora/RHEL)
   - **macOS**: Built-in (SecureTransport)
 
 ### 1) Install dependencies
-- Install **Qt 6** (development files + CMake config packages), including the WebEngineWidgets,
-  WebChannel and Positioning modules
-- Install **Ninja**
-- Install a C++ compiler (**MSVC** or **gcc**/**clang** — not MinGW)
-- **Linux only**: Install OpenSSL development libraries, plus Qt WebEngine's runtime libraries
+Windows:
+```sh
+python tools/setup.py
+```
+
+This downloads a trimmed prebuilt Qt kit (about 3.2 GB on disk) and vcpkg to the root of the current drive
+(`--qt-dir` / `--vcpkg-dir` override that) and prints two `setx` commands to run once. vcpkg builds the remaining
+libraries from `vcpkg.json` during the first configure. Run everything below from an **x64 Native Tools / Developer
+prompt for Visual Studio**, which provides the compiler, CMake and Ninja. That prompt may point `VCPKG_ROOT` at
+Visual Studio's own vcpkg; that works too.
+
+Linux:
+- Install a C++ compiler, **Ninja** and **Qt 6** with the modules above
+  (`aqt install-qt ... -m qtwebengine qtwebchannel qtpositioning qtwebsockets`)
+- Install OpenSSL development libraries, plus Qt WebEngine's runtime libraries
   (on Debian/Ubuntu: `libnss3 libnspr4 libxcomposite1 libxdamage1 libxrandr2 libxtst6
   libxshmfence1 libxfixes3 libxcursor1 libgbm1 libdrm2 libpango-1.0-0 libcairo2` plus your
   distro's ALSA/ATK/CUPS packages)
 
 ### 2) Configure (Debug)
 ```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --preset windows-debug   # Linux: cmake --preset debug
 ```
 
 ### 3) Build
@@ -146,7 +155,7 @@ cmake --build build/debug
 
 ### 4) Configure (Release)
 ```sh
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --preset windows-release   # Linux: cmake --preset release
 ```
 
 ### 5) Build
@@ -171,24 +180,9 @@ python tools/package_release.py --build-dir build/release --require-installer
 ```
 
 ## If CMake can’t find Qt
-Provide a hint to your Qt installation.
-
-### Option A: `CMAKE_PREFIX_PATH`
+On Windows, check that `QT_ROOT_DIR` points at the kit (e.g. `D:\Qt\6.10.1\msvc2022_64`). On Linux, pass the kit:
 ```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_PREFIX_PATH="</path/to/Qt>"
-```
-
-### Option B: `Qt6_DIR`
-```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DQt6_DIR="</path/to/Qt>/lib/cmake/Qt6"
-```
-
-### Option C: vcpkg toolchain
-```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_TOOLCHAIN_FILE="</path/to/vcpkg>/scripts/buildsystems/vcpkg.cmake"
+cmake --preset debug -DCMAKE_PREFIX_PATH="</path/to/Qt>"
 ```
 
 ## Running

@@ -8,7 +8,7 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <QDebug>
-#include <zip.h>
+#include <zip/zip.h>
 #include <archive.h>
 #include <archive_entry.h>
 #include <memory>
