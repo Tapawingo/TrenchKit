@@ -59,10 +59,6 @@ public:
     static void information(ModalManager *manager, const QString &title, const QString &text);
     static void warning(ModalManager *manager, const QString &title, const QString &text);
     static void critical(ModalManager *manager, const QString &title, const QString &text);
-    /**
-     * @brief Shows a Yes/No question dialog; returns true if the user clicked Yes.
-     */
-    static bool question(ModalManager *manager, const QString &title, const QString &text);
 
 protected:
     void changeEvent(QEvent *event) override;

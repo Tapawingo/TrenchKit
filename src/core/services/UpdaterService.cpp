@@ -1,5 +1,8 @@
 #include "UpdaterService.h"
+#include "core/utils/AbortReply.h"
+#include "core/utils/NetworkError.h"
 
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -104,20 +107,24 @@ UpdaterService::UpdaterService(QString owner, QString repo, QObject* parent)
       m_owner(std::move(owner)),
       m_repo(std::move(repo)) {}
 
-void UpdaterService::setAuthToken(const QString& token) {
-    m_authToken = token;
-}
-
 void UpdaterService::setRepository(const QString& owner, const QString& repo) {
     if (owner.isEmpty() || repo.isEmpty()) {
         return;
     }
+    if (owner == m_owner && repo == m_repo) {
+        return;
+    }
     m_owner = owner;
     m_repo = repo;
+    emit sourceChanged();
 }
 
 void UpdaterService::setIncludePrereleases(bool include) {
+    if (include == m_includePrereleases) {
+        return;
+    }
     m_includePrereleases = include;
+    emit sourceChanged();
 }
 
 UpdaterService::SemVer UpdaterService::currentVersion() const {
@@ -133,9 +140,6 @@ QNetworkRequest UpdaterService::makeRequest(const QUrl& url) const {
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("TrenchKit-Updater"));
     req.setHeader(QNetworkRequest::KnownHeaders::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "application/vnd.github+json");
-    if (!m_authToken.isEmpty()) {
-        req.setRawHeader("Authorization", QByteArray("Bearer ") + m_authToken.toUtf8());
-    }
     req.setTransferTimeout(30000);
     return req;
 }
@@ -148,21 +152,15 @@ void UpdaterService::checkForUpdates() {
     emit checkingStarted();
 
     qInfo() << "Updater: checking for updates.";
-    const QUrl url = m_includePrereleases
-        ? QUrl(QStringLiteral("https://api.github.com/repos/%1/%2/releases")
-                   .arg(m_owner, m_repo))
-        : QUrl(QStringLiteral("https://api.github.com/repos/%1/%2/releases/latest")
-                   .arg(m_owner, m_repo));
+    requestReleases(m_includePrereleases);
+}
 
-    if (m_activeReply) {
-        m_activeReply->disconnect(this);
-        m_activeReply->abort();
-        m_activeReply->deleteLater();
-        m_activeReply = nullptr;
-    }
+void UpdaterService::requestReleases(bool wholeList) {
+    abortReply(m_activeReply, this);
 
-    m_activeReply = m_nam.get(makeRequest(url));
-    connect(m_activeReply, &QNetworkReply::finished, this, [this]() {
+    m_activeReply = m_nam.get(makeRequest(QUrl(QStringLiteral("https://api.github.com/repos/%1/%2/releases%3")
+        .arg(m_owner, m_repo, wholeList ? QString() : QStringLiteral("/latest")))));
+    connect(m_activeReply, &QNetworkReply::finished, this, [this, wholeList]() {
         if (!m_activeReply) return;
 
         QNetworkReply* const reply = m_activeReply;
@@ -173,34 +171,12 @@ void UpdaterService::checkForUpdates() {
         m_activeReply->deleteLater();
         m_activeReply = nullptr;
 
+        if (!wholeList && httpStatus == 404) {
+            qInfo() << "Updater: latest release not found, falling back to releases list.";
+            requestReleases(true);
+            return;
+        }
         if (err != QNetworkReply::NoError || (httpStatus != 200 && httpStatus != 0)) {
-            if (!m_includePrereleases && httpStatus == 404) {
-                const QUrl fallbackUrl(QStringLiteral("https://api.github.com/repos/%1/%2/releases")
-                                           .arg(m_owner, m_repo));
-                qInfo() << "Updater: latest release not found, falling back to releases list.";
-                m_activeReply = m_nam.get(makeRequest(fallbackUrl));
-                connect(m_activeReply, &QNetworkReply::finished, this, [this]() {
-                    if (!m_activeReply) return;
-
-                    QNetworkReply* const fallbackReply = m_activeReply;
-                    const auto fallbackErr = fallbackReply->error();
-                    const QByteArray fallbackBody = fallbackReply->readAll();
-                    const int fallbackStatus =
-                        fallbackReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                    m_activeReply->deleteLater();
-                    m_activeReply = nullptr;
-
-                    if (fallbackErr != QNetworkReply::NoError || (fallbackStatus != 200 && fallbackStatus != 0)) {
-                        emit errorOccurred(formatNetworkError(
-                            QStringLiteral("Update check failed"), fallbackReply, fallbackBody));
-                        return;
-                    }
-
-                    handleReleaseJson(fallbackBody);
-                });
-                return;
-            }
-
             emit errorOccurred(formatNetworkError(
                 QStringLiteral("Update check failed"), reply, body));
             return;
@@ -247,8 +223,6 @@ void UpdaterService::handleReleaseJson(const QByteArray& json) {
     info.body = relObj.value("body").toString();
     info.prerelease = relObj.value("prerelease").toBool();
     info.draft = relObj.value("draft").toBool();
-    info.htmlUrl = QUrl(relObj.value("html_url").toString());
-    info.publishedAt = QDateTime::fromString(relObj.value("published_at").toString(), Qt::ISODate);
 
     info.version = parseVersionFromTag(info.tagName);
 
@@ -261,7 +235,10 @@ void UpdaterService::handleReleaseJson(const QByteArray& json) {
         asset.name = ao.value("name").toString();
         asset.downloadUrl = QUrl(ao.value("browser_download_url").toString());
         asset.sizeBytes = static_cast<qint64>(ao.value("size").toDouble(-1));
-        asset.contentType = ao.value("content_type").toString();
+        const QString digest = ao.value("digest").toString();
+        if (digest.startsWith(QStringLiteral("sha256:"))) {
+            asset.sha256 = QByteArray::fromHex(digest.mid(7).toLatin1());
+        }
         info.assets.push_back(asset);
     }
 
@@ -293,11 +270,7 @@ void UpdaterService::startDownload(bool allowResume, bool forceRestart) {
     }
 
     qInfo() << "Updater: starting download for" << m_currentAsset.name;
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
+    abortReply(m_downloadReply, this);
 
     m_downloadFile.close();
     m_resumeFrom = 0;
@@ -311,7 +284,7 @@ void UpdaterService::startDownload(bool allowResume, bool forceRestart) {
     if (!forceRestart && m_downloadFile.exists() && m_currentAsset.sizeBytes > 0) {
         const qint64 existingSize = m_downloadFile.size();
         if (existingSize == m_currentAsset.sizeBytes && existingSize > 0) {
-            emitDownloadFinishedQueued(this, m_currentSavePath);
+            finishDownload();
             return;
         }
         if (existingSize > m_currentAsset.sizeBytes) {
@@ -364,7 +337,14 @@ void UpdaterService::startDownload(bool allowResume, bool forceRestart) {
 
     connect(m_downloadReply, &QNetworkReply::readyRead, this, [this]() {
         if (!m_downloadReply || !m_downloadFile.isOpen()) return;
-        m_downloadFile.write(m_downloadReply->readAll());
+        // An error page must not end up in the file: a later resume would build on it.
+        const int httpStatus =
+            m_downloadReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (httpStatus != 200 && httpStatus != 206) return;
+        const QByteArray data = m_downloadReply->readAll();
+        if (m_downloadFile.write(data) != data.size()) {
+            failDownload(QStringLiteral("Failed to write the update: %1").arg(m_downloadFile.errorString()));
+        }
     });
 
     connect(m_downloadReply, &QNetworkReply::finished, this, [this]() {
@@ -379,13 +359,13 @@ void UpdaterService::startDownload(bool allowResume, bool forceRestart) {
         reply->deleteLater();
         m_downloadReply = nullptr;
 
-        m_downloadFile.flush();
+        const bool flushed = m_downloadFile.flush();
         m_downloadFile.close();
 
         if (httpStatus == 416 && m_resumeFrom > 0 && !m_restartAttempted) {
             QFileInfo completedFileInfo(m_currentSavePath);
             if (m_currentAsset.sizeBytes > 0 && completedFileInfo.exists() && completedFileInfo.size() == m_currentAsset.sizeBytes) {
-                emitDownloadFinishedQueued(this, m_currentSavePath);
+                finishDownload();
                 return;
             }
             restartDownloadFromScratch();
@@ -408,8 +388,40 @@ void UpdaterService::startDownload(bool allowResume, bool forceRestart) {
             return;
         }
 
-        emitDownloadFinishedQueued(this, m_currentSavePath);
+        const qint64 size = QFileInfo(m_currentSavePath).size();
+        if (!flushed || (m_currentAsset.sizeBytes > 0 && size != m_currentAsset.sizeBytes)) {
+            failDownload(QStringLiteral("The downloaded update is incomplete (%1 of %2 bytes).")
+                             .arg(size).arg(m_currentAsset.sizeBytes));
+            return;
+        }
+
+        finishDownload();
     });
+}
+
+void UpdaterService::finishDownload() {
+    // shortcut: the check blocks the window for a moment, move it to a worker once updates are over about 1 GB.
+    if (!m_currentAsset.sha256.isEmpty()) {
+        QFile file(m_currentSavePath);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file) || hash.result() != m_currentAsset.sha256) {
+            file.close();
+            if (!m_restartAttempted) {
+                qWarning() << "Updater: checksum does not match, downloading the whole file again.";
+                restartDownloadFromScratch(); // It may be a mix of two releases, continued after a break.
+                return;
+            }
+            failDownload(QStringLiteral("The downloaded update is damaged."));
+            return;
+        }
+    }
+    emitDownloadFinishedQueued(this, m_currentSavePath);
+}
+
+void UpdaterService::failDownload(const QString &message) {
+    cancelDownload();
+    QFile::remove(m_currentSavePath);
+    emit errorOccurred(message);
 }
 
 void UpdaterService::restartDownloadFromScratch() {
@@ -419,39 +431,9 @@ void UpdaterService::restartDownloadFromScratch() {
 }
 
 void UpdaterService::cancelDownload() {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
+    abortReply(m_downloadReply, this);
     if (m_downloadFile.isOpen()) {
         m_downloadFile.flush();
         m_downloadFile.close();
     }
-}
-
-QString UpdaterService::formatNetworkError(const QString& context,
-                                           QNetworkReply* reply,
-                                           const QByteArray& body) const {
-    QStringList parts;
-    parts << context;
-    if (reply) {
-        const int httpStatus =
-            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (httpStatus > 0) {
-            parts << QStringLiteral("HTTP %1").arg(httpStatus);
-        }
-        const QString err = reply->errorString().trimmed();
-        if (!err.isEmpty()) {
-            parts << err;
-        }
-    }
-    const QString snippet = QString::fromUtf8(body.left(200)).trimmed();
-    if (!snippet.isEmpty()) {
-        QString cleaned = snippet;
-        cleaned.replace('\n', ' ');
-        cleaned.replace('\r', ' ');
-        parts << QStringLiteral("Response: %1").arg(cleaned);
-    }
-    return parts.join(QStringLiteral(" - "));
 }

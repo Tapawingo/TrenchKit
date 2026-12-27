@@ -1,4 +1,5 @@
 #include "ArchiveExtractor.h"
+#include "ArchiveEntryName.h"
 #include "AsyncRunner.h"
 #include "PakFileReader.h"
 #include "Rar5StoredCrc.h"
@@ -8,7 +9,6 @@
 #include <QStandardPaths>
 #include <QUuid>
 #include <QDebug>
-#include <zip/zip.h>
 #include <archive.h>
 #include <archive_entry.h>
 #include <memory>
@@ -246,12 +246,11 @@ ArchiveExtractor::ExtractResult ArchiveExtractor::extractWithLibarchive(
             qWarning() << "ArchiveExtractor: header warning:" << libarchiveError(a.get());
         }
 
-        const char *entryName = archive_entry_pathname(entry);
-        if (!entryName) {
+        const QString fileName = archiveEntryName(entry).replace(u'\\', u'/');
+        if (fileName.isEmpty()) {
             continue;
         }
 
-        const QString fileName = QString::fromUtf8(entryName).replace(u'\\', u'/');
         const bool isRegular = archive_entry_filetype(entry) == AE_IFREG;
         const std::optional<quint32> expectedCrc = isRegular ? storedCrcs.take(fileName) : std::nullopt;
         if (!isRegular || !isPakFile(fileName)) {
@@ -348,19 +347,6 @@ ArchiveExtractor::ExtractResult ArchiveExtractor::extractPakFiles(
 
     ArchiveFormat format = detectFormat(archivePath);
 
-    if (format == ArchiveFormat::Zip) {
-        ExtractResult result = extractWithLibarchive(archivePath, cancel);
-        if (result.success || result.cancelled) {
-            return result;
-        }
-
-        qDebug() << "ArchiveExtractor: libarchive failed for zip, trying zip library:" << result.error;
-        ExtractResult fallback = extractWithZip(archivePath, cancel);
-        if (!fallback.success) {
-            fallback.error = QString("%1 (fallback: %2)").arg(result.error, fallback.error);
-        }
-        return fallback;
-    }
     if (format == ArchiveFormat::Unknown) {
         return {false, {}, "", "Unknown or unsupported archive format"};
     }
@@ -383,92 +369,6 @@ CancelTokenPtr ArchiveExtractor::extractPakFilesAsync(const QString &archivePath
 bool ArchiveExtractor::isArchiveFile(const QString &filePath) {
     ArchiveExtractor extractor;
     return extractor.detectFormat(filePath) != ArchiveFormat::Unknown;
-}
-
-ArchiveExtractor::ExtractResult ArchiveExtractor::extractWithZip(const QString &zipPath, const CancelToken *cancel) {
-    QFileInfo zipInfo(zipPath);
-    if (!zipInfo.exists() || !zipInfo.isFile()) {
-        return {false, {}, "", "Archive file does not exist"};
-    }
-
-    zip_t *zip = zip_open(zipPath.toUtf8().constData(), 0, 'r');
-    if (!zip) {
-        QString error = "Failed to open archive";
-        emit errorOccurred(error);
-        return {false, {}, "", error};
-    }
-
-    QString tempDir = createTempDir();
-    if (!QDir().mkpath(tempDir)) {
-        zip_close(zip);
-        return {false, {}, "", "Failed to create temporary directory"};
-    }
-
-    QStringList pakFiles;
-    QString failure;
-    const int totalEntries = static_cast<int>(zip_entries_total(zip));
-
-    for (int i = 0; i < totalEntries && failure.isEmpty(); ++i) {
-        if (cancel && cancel->isCancelled()) {
-            zip_close(zip);
-            cleanupTempDir(tempDir);
-            return {false, {}, "", "Cancelled", true};
-        }
-        if (zip_entry_openbyindex(zip, i) < 0) {
-            failure = QString("Failed to read archive entry %1").arg(i);
-            break;
-        }
-
-        const QString fileName = QString::fromUtf8(zip_entry_name(zip)).replace(u'\\', u'/');
-
-        if (zip_entry_isdir(zip) == 0 && isPakFile(fileName)) {
-            const QString baseName = QFileInfo(fileName).fileName();
-            const QString destPath = uniqueDestPath(tempDir, baseName);
-            const auto expectedSize = zip_entry_size(zip);
-
-            void *buf = nullptr;
-            size_t bufsize = 0;
-            const ssize_t readResult = zip_entry_read(zip, &buf, &bufsize);
-
-            if (readResult < 0 || bufsize != expectedSize) {
-                failure = QString("Failed to extract %1").arg(baseName);
-            } else {
-                QFile outFile(destPath);
-                if (!outFile.open(QIODevice::WriteOnly)
-                    || (bufsize > 0 && outFile.write(static_cast<const char *>(buf),
-                                                     static_cast<qint64>(bufsize))
-                                           != static_cast<qint64>(bufsize))
-                    || !outFile.flush()) {
-                    failure = QString("Failed to write %1: %2").arg(baseName, outFile.errorString());
-                } else {
-                    outFile.close();
-                    QString pakError;
-                    if (PakFileReader::hasPakFooter(destPath, &pakError)) {
-                        pakFiles.append(destPath);
-                    } else {
-                        failure = QString("%1 is not a valid .pak file: %2").arg(baseName, pakError);
-                    }
-                }
-            }
-            if (buf) {
-                free(buf);
-            }
-        }
-
-        zip_entry_close(zip);
-    }
-
-    zip_close(zip);
-
-    if (failure.isEmpty() && pakFiles.isEmpty()) {
-        failure = "No .pak files found in archive";
-    }
-    if (!failure.isEmpty()) {
-        cleanupTempDir(tempDir);
-        return {false, {}, "", failure};
-    }
-
-    return {true, pakFiles, tempDir, ""};
 }
 
 void ArchiveExtractor::cleanupTempDir(const QString &tempDir) {

@@ -10,7 +10,6 @@ static void writeNexusFields(const ModInfo &mod, QJsonObject &json) {
 static void writeItchFields(const ModInfo &mod, QJsonObject &json) {
     if (!mod.itchGameId.isEmpty())   json["itchGameId"]   = mod.itchGameId;
     if (!mod.itchUrl.isEmpty())      json["itchUrl"]      = mod.itchUrl;
-    if (!mod.itchUploadId.isEmpty()) json["itchUploadId"] = mod.itchUploadId;
     if (!mod.ignoredItchUploadIds.isEmpty()) {
         QJsonArray arr;
         for (const QString &id : mod.ignoredItchUploadIds) arr.append(id);
@@ -63,7 +62,6 @@ static void readNexusFields(const QJsonObject &json, ModInfo &mod) {
 static void readItchFields(const QJsonObject &json, ModInfo &mod) {
     if (json.contains("itchGameId"))   mod.itchGameId   = json["itchGameId"].toString();
     if (json.contains("itchUrl"))      mod.itchUrl      = json["itchUrl"].toString();
-    if (json.contains("itchUploadId")) mod.itchUploadId = json["itchUploadId"].toString();
     if (json.contains("ignoredItchUploadIds")) {
         for (const QJsonValue &v : json["ignoredItchUploadIds"].toArray())
             mod.ignoredItchUploadIds.append(v.toString());

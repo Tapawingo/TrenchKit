@@ -11,11 +11,10 @@
 #include <QWidget>
 #include <QString>
 #include <QStringList>
-#include <QProcess>
-#include <QElapsedTimer>
 #include <QPointer>
 #include <QEvent>
 #include <functional>
+#include <optional>
 
 class QAction;
 class QToolButton;
@@ -28,9 +27,8 @@ class MessageModal;
  * @brief Provides a split launch button and manages the mod-disable/restore lifecycle.
  *
  * "Launch with mods" deploys mods normally. "Launch without mods" temporarily
- * disables all enabled mods, waits for the game to exit (polled via @c QTimer
- * when QProcess tracking is unavailable), then restores them and emits
- * @c modsRestored.
+ * disables all enabled mods, waits for the game to exit (polled via @c QTimer),
+ * then restores them and emits @c modsRestored.
  */
 class LaunchWidget : public QWidget {
     Q_OBJECT
@@ -43,6 +41,13 @@ public:
     void setModalManager(ModalManager *modalManager) { m_modalManager = modalManager; }
     void setFoxholeInstallPath(const QString &path);
 
+    /**
+     * @brief Re-enables mods an earlier session disabled for "Launch without mods", once the game is closed.
+     *
+     * Call when the mod list is loaded and the install path is known.
+     */
+    void resumePendingRestore();
+
 signals:
     void errorOccurred(const QString &error);
     void gameLaunched(bool withMods);
@@ -54,7 +59,6 @@ signals:
 private slots:
     void onLaunchWithMods();
     void onLaunchWithoutMods();
-    void onGameProcessFinished(int exitCode, QProcess::ExitStatus exitStatus);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -70,15 +74,15 @@ private:
     void restoreMods(const QStringList &modIds, std::function<void(int)> onDone);
     void cancelWaitingForGameStart();
     void startGamePolling();
-    bool isGameRunning() const;
+    /// Empty if the running programs could not be read.
+    std::optional<bool> isGameRunning() const;
 
     ModManager *m_modManager = nullptr;
     ModalManager *m_modalManager = nullptr;
     QString m_foxholeInstallPath;
-    QProcess *m_gameProcess = nullptr;
+    qint64 m_gamePid = 0;
     QStringList m_modsToRestore;
     QTimer *m_gamePollTimer = nullptr;
-    QElapsedTimer m_launchTimer;
     bool m_waitingForGameStart = false;
     bool m_waitingForGameExit = false;
     QPointer<MessageModal> m_waitingModal;

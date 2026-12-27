@@ -7,7 +7,6 @@
 #include "core/api/NexusModsClient.h"
 #include "core/api/NexusModsAuth.h"
 #include "core/api/ItchClient.h"
-#include "core/api/ItchAuth.h"
 #include "core/utils/Logger.h"
 #include "core/utils/Theme.h"
 #include "core/utils/TranslationManager.h"
@@ -40,9 +39,6 @@
 #include <shlobj.h>
 #include <objbase.h>
 #include <shobjidl.h>
-#endif
-#ifdef Q_OS_LINUX
-#include <QProcess>
 #endif
 
 SettingsWidget::SettingsWidget(QWidget *parent, UpdaterService *updater)
@@ -117,6 +113,9 @@ bool SettingsWidget::applyStoredSettings() {
 
 void SettingsWidget::loadSettingsIntoUi() {
     loadSettings(false);
+    // Keys also change outside this page: in the dialogs, or when a site rejects one.
+    updateNexusStatus();
+    updateItchStatus();
 }
 
 void SettingsWidget::setCurrentVersion(const QString &version) {
@@ -610,6 +609,18 @@ bool SettingsWidget::parseGithubRepo(const QString &text, QString *owner, QStrin
     return !owner->isEmpty() && !repo->isEmpty();
 }
 
+void SettingsWidget::updateNexusStatus() {
+    if (m_nexusClient && m_nexusClient->hasApiKey()) {
+        m_nexusStatusLabel->setText(QStringLiteral("Connected"));
+        m_nexusAuthButton->setVisible(false);
+        m_nexusClearButton->setVisible(true);
+    } else {
+        m_nexusStatusLabel->setText(QStringLiteral("Not connected"));
+        m_nexusAuthButton->setVisible(true);
+        m_nexusClearButton->setVisible(false);
+    }
+}
+
 void SettingsWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *auth) {
     m_nexusClient = client;
     m_nexusAuth = auth;
@@ -618,19 +629,7 @@ void SettingsWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *au
         return;
     }
 
-    auto updateStatus = [this]() {
-        if (m_nexusClient && m_nexusClient->hasApiKey()) {
-            m_nexusStatusLabel->setText(QStringLiteral("Connected"));
-            m_nexusAuthButton->setVisible(false);
-            m_nexusClearButton->setVisible(true);
-        } else {
-            m_nexusStatusLabel->setText(QStringLiteral("Not connected"));
-            m_nexusAuthButton->setVisible(true);
-            m_nexusClearButton->setVisible(false);
-        }
-    };
-
-    updateStatus();
+    updateNexusStatus();
 
     if (m_nexusAuth) {
         disconnect(m_nexusAuth, &NexusModsAuth::authenticationStarted, this, nullptr);
@@ -643,22 +642,23 @@ void SettingsWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *au
             }
         });
 
-        connect(m_nexusAuth, &NexusModsAuth::authenticationComplete, this, [this, updateStatus](const QString &apiKey) {
+        connect(m_nexusAuth, &NexusModsAuth::authenticationComplete, this, [this](const QString &apiKey) {
             if (m_nexusClient) {
                 m_nexusClient->setApiKey(apiKey);
             }
             if (m_nexusStatusLabel) {
                 m_nexusStatusLabel->setText(QStringLiteral("Connected"));
             }
-            updateStatus();
+            updateNexusStatus();
             if (m_modalManager) {
                 MessageModal::information(m_modalManager, QStringLiteral("Success"),
                                        QStringLiteral("Successfully authenticated with Nexus Mods!"));
             }
         });
 
-        connect(m_nexusAuth, &NexusModsAuth::authenticationFailed, this, [this, updateStatus](const QString &error) {
-            updateStatus();
+        connect(m_nexusAuth, &NexusModsAuth::authenticationFailed, this, [this](const QString &error) {
+            disconnect(m_openLoginPage);
+            updateNexusStatus();
             if (m_modalManager) {
                 MessageModal::warning(m_modalManager, QStringLiteral("Authentication Failed"), error);
             }
@@ -671,19 +671,17 @@ void SettingsWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *au
                 return;
             }
 
-            // Create a one-time connection to open browser for Settings-initiated auth
-            QMetaObject::Connection *conn = new QMetaObject::Connection();
-            *conn = connect(m_nexusAuth, &NexusModsAuth::authenticationStarted, this, [conn](const QString &url) {
+            // Only a login started here opens the browser here; the dialogs do it for theirs.
+            disconnect(m_openLoginPage);
+            m_openLoginPage = connect(m_nexusAuth, &NexusModsAuth::authenticationStarted, this, [](const QString &url) {
                 QDesktopServices::openUrl(QUrl(url));
-                QObject::disconnect(*conn);
-                delete conn;
-            });
+            }, Qt::SingleShotConnection);
             m_nexusAuth->startAuthentication();
         });
     }
 
     if (m_nexusClearButton) {
-        connect(m_nexusClearButton, &QPushButton::clicked, this, [this, updateStatus]() {
+        connect(m_nexusClearButton, &QPushButton::clicked, this, [this]() {
             if (!m_modalManager) {
                 return;
             }
@@ -694,10 +692,10 @@ void SettingsWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *au
                 MessageModal::Question,
                 MessageModal::Yes | MessageModal::No
             );
-            connect(modal, &MessageModal::finished, this, [this, modal, updateStatus]() {
+            connect(modal, &MessageModal::finished, this, [this, modal]() {
                 if (modal->clickedButton() == MessageModal::Yes && m_nexusClient) {
                     m_nexusClient->clearApiKey();
-                    updateStatus();
+                    updateNexusStatus();
                 }
             });
             m_modalManager->showModal(modal);
@@ -705,26 +703,25 @@ void SettingsWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *au
     }
 }
 
-void SettingsWidget::setItchServices(ItchClient *client, ItchAuth *auth) {
+void SettingsWidget::updateItchStatus() {
+    if (m_itchClient && m_itchClient->hasApiKey()) {
+        m_itchStatusLabel->setText(QStringLiteral("Connected"));
+        m_itchAuthButton->setVisible(false);
+        m_itchClearButton->setVisible(true);
+    } else {
+        m_itchStatusLabel->setText(QStringLiteral("Not connected"));
+        m_itchAuthButton->setVisible(true);
+        m_itchClearButton->setVisible(false);
+    }
+}
+
+void SettingsWidget::setItchClient(ItchClient *client) {
     m_itchClient = client;
-    m_itchAuth = auth;
 
-    auto updateStatus = [this]() {
-        if (m_itchClient && m_itchClient->hasApiKey()) {
-            m_itchStatusLabel->setText(QStringLiteral("Connected"));
-            m_itchAuthButton->setVisible(false);
-            m_itchClearButton->setVisible(true);
-        } else {
-            m_itchStatusLabel->setText(QStringLiteral("Not connected"));
-            m_itchAuthButton->setVisible(true);
-            m_itchClearButton->setVisible(false);
-        }
-    };
-
-    updateStatus();
+    updateItchStatus();
 
     if (m_itchAuthButton) {
-        connect(m_itchAuthButton, &QPushButton::clicked, this, [this, updateStatus]() {
+        connect(m_itchAuthButton, &QPushButton::clicked, this, [this]() {
             if (!m_modalManager) {
                 return;
             }
@@ -738,12 +735,12 @@ void SettingsWidget::setItchServices(ItchClient *client, ItchAuth *auth) {
                 QString()
             );
 
-            connect(inputModal, &InputModal::accepted, this, [this, inputModal, updateStatus]() {
+            connect(inputModal, &InputModal::accepted, this, [this, inputModal]() {
                 QString apiKey = inputModal->textValue().trimmed();
                 if (!apiKey.isEmpty()) {
                     if (m_itchClient) {
                         m_itchClient->setApiKey(apiKey);
-                        updateStatus();
+                        updateItchStatus();
                         if (m_modalManager) {
                             MessageModal::information(m_modalManager,
                                                    QStringLiteral("Success"),
@@ -758,7 +755,7 @@ void SettingsWidget::setItchServices(ItchClient *client, ItchAuth *auth) {
     }
 
     if (m_itchClearButton) {
-        connect(m_itchClearButton, &QPushButton::clicked, this, [this, updateStatus]() {
+        connect(m_itchClearButton, &QPushButton::clicked, this, [this]() {
             if (!m_modalManager) {
                 return;
             }
@@ -770,10 +767,10 @@ void SettingsWidget::setItchServices(ItchClient *client, ItchAuth *auth) {
                 MessageModal::Yes | MessageModal::No
             );
 
-            connect(modal, &MessageModal::finished, this, [this, modal, updateStatus]() {
+            connect(modal, &MessageModal::finished, this, [this, modal]() {
                 if (modal->clickedButton() == MessageModal::Yes && m_itchClient) {
                     m_itchClient->clearApiKey();
-                    updateStatus();
+                    updateItchStatus();
                 }
             });
 
@@ -856,121 +853,53 @@ bool SettingsWidget::createShortcut(const QString &shortcutPath, const QString &
 #endif
 }
 
-void SettingsWidget::onAddDesktopShortcutClicked() {
+void SettingsWidget::addShortcut(const QString &path, const QString &existsText, const QString &createdText,
+                                 const QString &failedText) {
+    const bool exists = QFile::exists(path);
+    // An AppImage runs from a temporary folder, so the shortcut has to point at the image itself.
+    const bool created = !exists
+        && createShortcut(path, qEnvironmentVariable("APPIMAGE", QCoreApplication::applicationFilePath()),
+                          QStringLiteral("TrenchKit - Foxhole Mod Manager"));
+    if (!m_modalManager) {
+        return;
+    }
+    if (exists) {
+        MessageModal::information(m_modalManager, tr("Shortcut Already Exists"), existsText);
+    } else if (created) {
+        MessageModal::information(m_modalManager, tr("Success"), createdText);
+    } else {
+        MessageModal::warning(m_modalManager, tr("Error"), failedText);
+    }
+}
+
 #ifdef Q_OS_WIN
-    QString desktopPath = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
-    QString shortcutPath = desktopPath + "/TrenchKit.lnk";
-
-    QString exePath = QCoreApplication::applicationFilePath();
-
-    if (QFile::exists(shortcutPath)) {
-        if (m_modalManager) {
-            MessageModal::information(m_modalManager, tr("Shortcut Already Exists"),
-                tr("A desktop shortcut for TrenchKit already exists."));
-        }
-        return;
-    }
-
-    bool success = createShortcut(shortcutPath, exePath, QStringLiteral("TrenchKit - Foxhole Mod Manager"));
-
-    if (m_modalManager) {
-        if (success) {
-            MessageModal::information(m_modalManager, tr("Success"),
-                tr("Desktop shortcut created successfully."));
-        } else {
-            MessageModal::warning(m_modalManager, tr("Error"),
-                tr("Failed to create desktop shortcut."));
-        }
-    }
-#elif defined(Q_OS_LINUX)
-    const QString desktopPath =
-        QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)
-        + QStringLiteral("/TrenchKit.desktop");
-    const QString appImagePath0 = qEnvironmentVariable("APPIMAGE");
-    const QString exePath = appImagePath0.isEmpty()
-        ? QCoreApplication::applicationFilePath()
-        : appImagePath0;
-    if (QFile::exists(desktopPath)) {
-        if (m_modalManager)
-            MessageModal::information(m_modalManager, tr("Shortcut Already Exists"),
-                tr("A desktop shortcut for TrenchKit already exists."));
-        return;
-    }
-    const bool linuxSuccess = createShortcut(desktopPath, exePath,
-                                             QStringLiteral("TrenchKit - Foxhole Mod Manager"));
-    if (m_modalManager) {
-        if (linuxSuccess)
-            MessageModal::information(m_modalManager, tr("Success"),
-                tr("Desktop shortcut created successfully."));
-        else
-            MessageModal::warning(m_modalManager, tr("Error"),
-                tr("Failed to create desktop shortcut."));
-    }
+static const QString kShortcutName = QStringLiteral("/TrenchKit.lnk");
 #else
-    if (m_modalManager) {
-        MessageModal::information(m_modalManager, tr("Not Supported"),
-            tr("Shortcut creation is only supported on Windows."));
-    }
+static const QString kShortcutName = QStringLiteral("/TrenchKit.desktop");
 #endif
+
+void SettingsWidget::onAddDesktopShortcutClicked() {
+    addShortcut(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation) + kShortcutName,
+                tr("A desktop shortcut for TrenchKit already exists."),
+                tr("Desktop shortcut created successfully."),
+                tr("Failed to create desktop shortcut."));
 }
 
 void SettingsWidget::onAddStartMenuShortcutClicked() {
+    QString folder = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
 #ifdef Q_OS_WIN
-    QString startMenuPath = QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
-    QDir().mkpath(startMenuPath + "/TrenchKit");
-    QString shortcutPath = startMenuPath + "/TrenchKit/TrenchKit.lnk";
-
-    QString exePath = QCoreApplication::applicationFilePath();
-
-    if (QFile::exists(shortcutPath)) {
-        if (m_modalManager) {
-            MessageModal::information(m_modalManager, tr("Shortcut Already Exists"),
-                tr("A Start Menu shortcut for TrenchKit already exists."));
-        }
-        return;
-    }
-
-    bool success = createShortcut(shortcutPath, exePath, QStringLiteral("TrenchKit - Foxhole Mod Manager"));
-
-    if (m_modalManager) {
-        if (success) {
-            MessageModal::information(m_modalManager, tr("Success"),
-                tr("Start Menu shortcut created successfully."));
-        } else {
-            MessageModal::warning(m_modalManager, tr("Error"),
+    folder += QStringLiteral("/TrenchKit");
+    QDir().mkpath(folder);
+    addShortcut(folder + kShortcutName,
+                tr("A Start Menu shortcut for TrenchKit already exists."),
+                tr("Start Menu shortcut created successfully."),
                 tr("Failed to create Start Menu shortcut."));
-        }
-    }
-#elif defined(Q_OS_LINUX)
-    const QString appsPath =
-        QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
-    QDir().mkpath(appsPath);
-    const QString shortcutPath = appsPath + QStringLiteral("/TrenchKit.desktop");
-    const QString appImagePath1 = qEnvironmentVariable("APPIMAGE");
-    const QString exePath = appImagePath1.isEmpty()
-        ? QCoreApplication::applicationFilePath()
-        : appImagePath1;
-    if (QFile::exists(shortcutPath)) {
-        if (m_modalManager)
-            MessageModal::information(m_modalManager, tr("Shortcut Already Exists"),
-                tr("An application menu shortcut for TrenchKit already exists."));
-        return;
-    }
-    const bool linuxSuccess = createShortcut(shortcutPath, exePath,
-                                             QStringLiteral("TrenchKit - Foxhole Mod Manager"));
-    if (m_modalManager) {
-        if (linuxSuccess)
-            MessageModal::information(m_modalManager, tr("Success"),
-                tr("Application menu shortcut created successfully."));
-        else
-            MessageModal::warning(m_modalManager, tr("Error"),
-                tr("Failed to create application menu shortcut."));
-    }
 #else
-    if (m_modalManager) {
-        MessageModal::information(m_modalManager, tr("Not Supported"),
-            tr("Shortcut creation is only supported on Windows."));
-    }
+    QDir().mkpath(folder);
+    addShortcut(folder + kShortcutName,
+                tr("An application menu shortcut for TrenchKit already exists."),
+                tr("Application menu shortcut created successfully."),
+                tr("Failed to create application menu shortcut."));
 #endif
 }
 
@@ -1003,11 +932,6 @@ bool SettingsWidget::isTkprofileAssociationSet() const {
     const QString progId = classes.value(".").toString();
     classes.endGroup();
     return progId == QStringLiteral("TrenchKit.Profile");
-#elif defined(Q_OS_LINUX)
-    return QFileInfo(
-        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + "/mime/packages/application-x-tkprofile.xml"
-    ).exists();
 #else
     return false;
 #endif
@@ -1039,54 +963,6 @@ bool SettingsWidget::registerTkprofileAssociation() {
     classes.sync();
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return classes.status() == QSettings::NoError;
-#elif defined(Q_OS_LINUX)
-    // 1. Write MIME type XML
-    const QString mimeDir =
-        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + "/mime/packages";
-    if (!QDir().mkpath(mimeDir))
-        return false;
-    const QString mimeXml = mimeDir + "/application-x-tkprofile.xml";
-    QFile f(mimeXml);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text))
-        return false;
-    f.write("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
-            "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
-            "  <mime-type type=\"application/x-tkprofile\">\n"
-            "    <comment>TrenchKit Profile</comment>\n"
-            "    <glob pattern=\"*.tkprofile\"/>\n"
-            "  </mime-type>\n"
-            "</mime-info>\n");
-    f.close();
-    QProcess::execute(QStringLiteral("update-mime-database"),
-                      { QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-                        + "/mime" });
-
-    // 2. Create/update .desktop file with MimeType
-    const QString appsDir =
-        QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation);
-    QDir().mkpath(appsDir);
-    const QString desktopPath = appsDir + "/TrenchKit.desktop";
-    const QString appImagePath = qEnvironmentVariable("APPIMAGE");
-    const QString exePath = appImagePath.isEmpty()
-        ? QCoreApplication::applicationFilePath()
-        : appImagePath;
-    const QString desktop =
-        QStringLiteral("[Desktop Entry]\nVersion=1.0\nType=Application\n"
-                       "Name=TrenchKit\n"
-                       "Comment=TrenchKit - Foxhole Mod Manager\n"
-                       "Exec=\"") + exePath + QStringLiteral("\" \"%f\"\n"
-                       "Icon=io.github.tapawingo.trenchkit\n"
-                       "Terminal=false\nCategories=Game;\n"
-                       "MimeType=application/x-tkprofile;\n");
-    QFile df(desktopPath);
-    if (df.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        df.write(desktop.toUtf8());
-        df.close();
-        df.setPermissions(df.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
-    }
-    QProcess::execute(QStringLiteral("update-desktop-database"), { appsDir });
-    return true;
 #else
     return false;
 #endif

@@ -1,4 +1,5 @@
 #include "ProfileManagerWidget.h"
+#include "BusyJob.h"
 #include "ProfileRowWidget.h"
 #include "common/widgets/GradientFrame.h"
 #include "DraggableProfileList.h"
@@ -248,6 +249,12 @@ void ProfileManagerWidget::onRenameClicked(const QString &profileId) {
     m_modalManager->showModal(modal);
 }
 
+/// The first of two former file types; the text stays whole because it is translated that way.
+static QString profileFileFilter() {
+    return ProfileManagerWidget::tr("TrenchKit Profile (*.tkprofile);;JSON Files (*.json)")
+        .section(QStringLiteral(";;"), 0, 0);
+}
+
 void ProfileManagerWidget::onExportClicked(const QString &profileId) {
     if (!m_modalManager) {
         return;
@@ -262,13 +269,20 @@ void ProfileManagerWidget::onExportClicked(const QString &profileId) {
     QString defaultFileName = profile.name + ".tkprofile";
 
     QString filePath = QFileDialog::getSaveFileName(this, tr("Export Profile"),
-        defaultFileName, tr("TrenchKit Profile (*.tkprofile);;JSON Files (*.json)"));
+        defaultFileName, profileFileFilter());
 
     if (!filePath.isEmpty()) {
-        if (m_profileManager->exportProfile(targetProfileId, filePath)) {
-            MessageModal::information(m_modalManager, tr("Success"),
-                tr("Profile exported to: %1").arg(filePath));
-        }
+        auto exported = std::make_shared<bool>(false);
+        runBusyJob(this, m_modalManager, tr("Exporting profile..."),
+            [manager = m_profileManager, targetProfileId, filePath, exported]() {
+            *exported = manager->exportProfile(targetProfileId, filePath);
+        },
+            [this, filePath, exported]() {
+            if (*exported) {
+                MessageModal::information(m_modalManager, tr("Success"),
+                    tr("Profile exported to: %1").arg(filePath));
+            }
+        });
     }
 }
 
@@ -278,26 +292,36 @@ void ProfileManagerWidget::onImportClicked() {
     }
 
     QString filePath = QFileDialog::getOpenFileName(this, tr("Import Profile"),
-        "", tr("TrenchKit Profile (*.tkprofile);;JSON Files (*.json)"));
+        "", profileFileFilter());
 
     if (!filePath.isEmpty()) {
         runImport(filePath);
     }
 }
 
-bool ProfileManagerWidget::importProfileFromPath(const QString &filePath) {
-    if (!m_modalManager || filePath.isEmpty()) {
-        return false;
+void ProfileManagerWidget::importProfileFromPath(const QString &filePath) {
+    if (!filePath.isEmpty()) {
+        runImport(filePath);
     }
-    return runImport(filePath);
 }
 
-bool ProfileManagerWidget::runImport(const QString &filePath) {
+void ProfileManagerWidget::runImport(const QString &filePath) {
     if (!m_profileManager || !m_modalManager) {
-        return false;
+        return;
     }
 
-    QString importedProfileId;
+    // Unpacking and comparing run in the background, the questions here, and installing in the background again.
+    auto plan = std::make_shared<std::optional<ProfileManager::ImportPlan>>();
+    runBusyJob(this, m_modalManager, tr("Reading profile..."),
+        [manager = m_profileManager, filePath, plan]() { *plan = manager->readImport(filePath); },
+        [this, plan]() {
+        if (*plan) {
+            installImport(plan);
+        }
+    });
+}
+
+void ProfileManagerWidget::installImport(const std::shared_ptr<std::optional<ProfileManager::ImportPlan>> &plan) {
     auto resolver = [this](const ModInfo &incoming,
                            const ModInfo &existing,
                            bool checksumMatch) {
@@ -322,7 +346,16 @@ bool ProfileManagerWidget::runImport(const QString &filePath) {
         }
     };
 
-    if (m_profileManager->importProfile(filePath, importedProfileId, resolver)) {
+    ProfileManager::resolveImport(**plan, resolver);
+
+    auto installed = std::make_shared<bool>(false);
+    runBusyJob(this, m_modalManager, tr("Importing profile..."),
+        [manager = m_profileManager, plan, installed]() { *installed = manager->installImport(**plan); },
+        [this, plan, installed]() {
+        if (!*installed) {
+            return;
+        }
+        const QString importedProfileId = m_profileManager->finishImport(**plan);
         MessageModal::information(m_modalManager, tr("Success"), tr("Profile imported successfully!"));
 
         auto *modal = new MessageModal(
@@ -337,10 +370,7 @@ bool ProfileManagerWidget::runImport(const QString &filePath) {
             }
         });
         m_modalManager->showModal(modal);
-        return true;
-    }
-
-    return false;
+    });
 }
 
 void ProfileManagerWidget::onDeleteClicked(const QString &profileId) {
@@ -380,11 +410,6 @@ void ProfileManagerWidget::onActiveProfileChanged(const QString &profileId) {
 
 void ProfileManagerWidget::onItemSelectionChanged() {
     updateButtonStates();
-
-    QString profileId = getSelectedProfileId();
-    if (!profileId.isEmpty()) {
-        emit profileSelected(profileId);
-    }
 }
 
 void ProfileManagerWidget::onItemDoubleClicked(QListWidgetItem *item) {
@@ -438,12 +463,10 @@ void ProfileManagerWidget::showValidationDialog(const QString &profileId) {
         QString message = validation.getMessage();
         message += tr("\n\nMissing mods:\n");
 
-        for (const MissingModInfo &missing : validation.missingMods) {
-            message += tr("- Mod ID: %1").arg(missing.modId);
-            if (missing.hasNexusId()) {
-                message += tr(" (NexusMods: %1)").arg(missing.nexusModId);
-            }
-            message += QStringLiteral("\n");
+        for (const ModConfig &config : validation.missingMods) {
+            message += (config.fileName.isEmpty() ? tr("- Mod ID: %1").arg(config.modId)
+                                                  : QStringLiteral("- ") + config.fileName)
+                       + QStringLiteral("\n");
         }
 
         message += tr("\nDo you want to load the profile anyway with available mods only?");

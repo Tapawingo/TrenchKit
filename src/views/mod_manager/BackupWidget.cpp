@@ -1,4 +1,5 @@
 #include "BackupWidget.h"
+#include "BusyJob.h"
 #include "common/widgets/GradientFrame.h"
 #include "common/modals/ModalManager.h"
 #include "common/modals/MessageModal.h"
@@ -15,6 +16,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <memory>
 
 BackupWidget::BackupWidget(QWidget *parent)
     : QWidget(parent)
@@ -89,52 +91,38 @@ void BackupWidget::onCreateBackupClicked() {
     QString backupDir = getBackupsPath() + "/backup_" +
                         QDateTime::currentDateTime().toString("yyyy-MM-dd_HH-mm-ss");
 
-    QDir().mkpath(backupDir);
-
-    QString modsStoragePath = m_modManager->getModsStoragePath();
-    QString sourcePath = modsStoragePath + "/mods.json";
-    QString destPath = backupDir + "/mods.json";
-
-    if (!QFile::exists(sourcePath)) {
-        emit errorOccurred(tr("No mods metadata file to backup"));
-        return;
-    }
-
-    if (!QFile::copy(sourcePath, destPath)) {
-        emit errorOccurred(tr("Failed to create backup"));
-        return;
-    }
-
-    QDir modsDir(modsStoragePath);
-    QStringList modFiles = modsDir.entryList(QStringList() << "*.pak", QDir::Files);
-
-    int copiedFiles = 0;
-    for (const QString &fileName : modFiles) {
-        QString sourceFile = modsStoragePath + "/" + fileName;
-        QString destFile = backupDir + "/" + fileName;
-
-        if (QFile::copy(sourceFile, destFile)) {
-            copiedFiles++;
+    struct Outcome {
+        bool ok = false;
+        int copiedFiles = 0;
+    };
+    auto outcome = std::make_shared<Outcome>();
+    runBusyJob(this, m_modalManager, tr("Creating backup..."),
+        [manager = m_modManager, backupDir, outcome]() {
+        outcome->ok = manager->createBackup(backupDir, &outcome->copiedFiles);
+    },
+        [this, backupDir, outcome]() {
+        if (!outcome->ok) {
+            return;
         }
-    }
 
-    QJsonObject backupInfo;
-    backupInfo["timestamp"] = QDateTime::currentDateTime().toString(Qt::ISODate);
-    int modCount = m_modManager->getMods().count();
-    backupInfo["modCount"] = modCount;
-    backupInfo["fileCount"] = copiedFiles;
+        QJsonObject backupInfo;
+        backupInfo["timestamp"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+        int modCount = m_modManager->getMods().count();
+        backupInfo["modCount"] = modCount;
+        backupInfo["fileCount"] = outcome->copiedFiles;
 
-    QFile infoFile(backupDir + "/backup_info.json");
-    if (infoFile.open(QIODevice::WriteOnly)) {
-        QJsonDocument doc(backupInfo);
-        infoFile.write(doc.toJson());
-        infoFile.close();
-    }
+        QFile infoFile(backupDir + "/backup_info.json");
+        if (infoFile.open(QIODevice::WriteOnly)) {
+            QJsonDocument doc(backupInfo);
+            infoFile.write(doc.toJson());
+            infoFile.close();
+        }
 
-    emit backupCreated(modCount);
-    MessageModal::information(m_modalManager, tr("Success"),
-        tr("Backup created successfully:\n%1\n\nBacked up %2 mod file(s)")
-        .arg(backupDir).arg(copiedFiles));
+        emit backupCreated(modCount);
+        MessageModal::information(m_modalManager, tr("Success"),
+            tr("Backup created successfully:\n%1\n\nBacked up %2 mod file(s)")
+            .arg(backupDir).arg(outcome->copiedFiles));
+    });
 }
 
 void BackupWidget::onRestoreBackupClicked() {
@@ -200,37 +188,24 @@ void BackupWidget::onRestoreBackupClicked() {
             }
 
             QString backupDir = backupsPath + "/" + selectedBackup;
-            QString modsStoragePath = m_modManager->getModsStoragePath();
-
-            QString backupMetadataPath = backupDir + "/mods.json";
-            QString destMetadataPath = modsStoragePath + "/mods.json";
-
-            QFile::remove(destMetadataPath);
-
-            if (!QFile::copy(backupMetadataPath, destMetadataPath)) {
-                emit errorOccurred(tr("Failed to restore backup metadata"));
-                return;
-            }
-
-            QDir backupDirObj(backupDir);
-            QStringList modFiles = backupDirObj.entryList(QStringList() << "*.pak", QDir::Files);
-
-            int restoredFiles = 0;
-            for (const QString &fileName : modFiles) {
-                QString sourceFile = backupDir + "/" + fileName;
-                QString destFile = modsStoragePath + "/" + fileName;
-
-                QFile::remove(destFile);
-
-                if (QFile::copy(sourceFile, destFile)) {
-                    restoredFiles++;
+            struct Outcome {
+                bool ok = false;
+                int restoredFiles = 0;
+            };
+            auto outcome = std::make_shared<Outcome>();
+            runBusyJob(this, m_modalManager, tr("Restoring backup..."),
+                [manager = m_modManager, backupDir, outcome]() {
+                outcome->ok = manager->restoreBackup(backupDir, &outcome->restoredFiles);
+            },
+                [this, selectedBackup, outcome]() {
+                if (!outcome->ok) {
+                    return;
                 }
-            }
-
-            emit backupRestored(selectedBackup);
-            MessageModal::information(m_modalManager, tr("Success"),
-                tr("Backup restored successfully\n\nRestored %1 mod file(s)")
-                .arg(restoredFiles));
+                emit backupRestored(selectedBackup);
+                MessageModal::information(m_modalManager, tr("Success"),
+                    tr("Backup restored successfully\n\nRestored %1 mod file(s)")
+                    .arg(outcome->restoredFiles));
+            });
         });
         m_modalManager->showModal(confirmModal);
     });

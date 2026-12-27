@@ -72,7 +72,3 @@ void ActivityLogWidget::addLogEntry(const QString &message, LogLevel level) {
 
     m_logList->scrollToBottom();
 }
-
-void ActivityLogWidget::clearLog() {
-    m_logList->clear();
-}

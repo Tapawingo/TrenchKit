@@ -21,7 +21,7 @@
 class PakFileReader {
 public:
     /**
-     * @brief Pak footer structure at the end of every Unreal pak file.
+     * @brief Pak footer structure at the end of every Unreal pak file (versions 1 to 8).
      */
     struct PakFooter {
         quint32 magic;
@@ -29,6 +29,8 @@ public:
         quint64 indexOffset;
         quint64 indexSize;
         quint8 indexHash[20];
+        QList<QByteArray> compressionNames; ///< Version 8 only.
+        bool shortMethod = false; ///< The first form of version 8 stores the compression method in one byte.
 
         static constexpr quint32 MAGIC = 0x5A6F12E1; ///< Unreal pak file magic constant.
         static constexpr int SIZE = 44;
@@ -85,12 +87,13 @@ public:
                             QString *error = nullptr);
 
 private:
+    /// Opens the pak and reads its footer and index; @p file stays open for reading entries.
+    static bool openPak(QFile &file, const QString &path, PakFooter &footer, QString &mountPoint,
+                        QList<FileEntry> &entries, QString &error);
     static bool readFooter(QFile &file, PakFooter &footer);
-    static bool readIndex(QFile &file, quint64 indexOffset, quint32 version, QStringList &filePaths, QString &mountPoint);
-    static bool readEntry(QFile &file, quint32 version, FileEntry &entry);
+    static bool readEntry(QFile &file, const PakFooter &footer, FileEntry &entry);
     static bool matchesCandidate(const QString &fileName, const QStringList &candidatesLower);
     static QString readString(QIODevice &device);
-    static quint64 calculateRecordMetadataSize(quint32 version);
 };
 
 #endif // PAKFILEREADER_H

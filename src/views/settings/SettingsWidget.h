@@ -13,7 +13,6 @@ class UpdaterService;
 class NexusModsClient;
 class NexusModsAuth;
 class ItchClient;
-class ItchAuth;
 class ModalManager;
 class PanelFrame;
 class GradientFrame;
@@ -49,7 +48,7 @@ public:
     void setCurrentVersion(const QString &version);
     void setCheckStatus(const QString &status);
     void setNexusServices(NexusModsClient *client, NexusModsAuth *auth);
-    void setItchServices(ItchClient *client, ItchAuth *auth);
+    void setItchClient(ItchClient *client);
     void setModalManager(ModalManager *modalManager) { m_modalManager = modalManager; }
 
 protected:
@@ -77,14 +76,19 @@ private:
     void loadSettings(bool applyToUpdater);
     static bool parseGithubRepo(const QString &text, QString *owner, QString *repo);
     bool createShortcut(const QString &shortcutPath, const QString &targetPath, const QString &description);
+    /// Creates the shortcut at @p path and shows the text that fits the result.
+    void addShortcut(const QString &path, const QString &existsText, const QString &createdText,
+                     const QString &failedText);
+    void updateNexusStatus();
+    void updateItchStatus();
     bool isTkprofileAssociationSet() const;
     bool registerTkprofileAssociation();
 
     QPointer<UpdaterService> m_updater;
     QPointer<NexusModsClient> m_nexusClient;
     QPointer<NexusModsAuth> m_nexusAuth;
+    QMetaObject::Connection m_openLoginPage;
     QPointer<ItchClient> m_itchClient;
-    QPointer<ItchAuth> m_itchAuth;
     ModalManager *m_modalManager = nullptr;
     PanelFrame *m_panel = nullptr;
     GradientFrame *m_container = nullptr;

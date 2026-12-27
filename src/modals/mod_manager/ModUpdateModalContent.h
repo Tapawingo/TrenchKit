@@ -50,7 +50,6 @@ private slots:
 private:
     void setupUi();
     void startDownload();
-    void installFile(const QString &filePath, bool deleteWhenDone);
     void ensureBrowserPage();
     void showBrowserPage();
     void startManualUpdateDownload();
@@ -70,7 +69,6 @@ private:
 
     BrowserWidget *m_browser = nullptr;
 
-    QString m_downloadedPath;
     CancelTokenPtr m_installToken;
     bool m_cancelled = false;
 };

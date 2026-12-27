@@ -54,14 +54,8 @@ public slots:
      * @brief Queues all itch.io-linked mods for update checking.
      */
     void checkAllModsForUpdates();
-    /**
-     * @brief Checks a single mod immediately, bypassing the queue.
-     */
-    void checkModForUpdate(const QString &modId);
-    void cancelCheck();
 
 signals:
-    void checkStarted();
     /**
      * @brief Emitted per mod as the queue is processed; @p current and @p total are queue positions.
      */
@@ -74,22 +68,24 @@ signals:
      * @brief Emitted when all queued mods have been checked; @p updatesFound is the total count.
      */
     void checkComplete(int updatesFound);
+    /**
+     * @brief Emitted once, before @c checkComplete(), if a mod could not be checked; has the last error.
+     */
     void errorOccurred(QString message);
 
 private slots:
-    void onUploadsReceived(const QList<ItchUploadInfo> &uploads);
-    void onError(const QString &error);
+    void onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads);
+    void onError(const QString &gameId, const QString &error);
 
 private:
     void processNextMod();
+    void finishCheck();
+    /// Dialogs share the client, so replies for other ids arrive here too.
+    bool isCurrentRequest(const QString &gameId) const;
     bool isUpdateAvailable(const QDateTime &currentDate, const QDateTime &availableDate) const;
-    void findLatestUpload(const QList<ItchUploadInfo> &uploads,
-                         QString &latestVersion, QString &latestUploadId,
-                         QDateTime &latestDate) const;
     QList<ItchUploadInfo> findCandidateUploads(const QList<ItchUploadInfo> &uploads,
                                                const QDateTime &currentDate,
                                                const QStringList &ignoredUploadIds) const;
-    QString extractVersionFromFilename(const QString &filename) const;
 
     ModManager *m_modManager;
     ItchClient *m_itchClient;
@@ -100,6 +96,7 @@ private:
     int m_totalMods = 0;
     int m_updatesFound = 0;
     bool m_isChecking = false;
+    QString m_lastError;
 
     QTimer m_rateLimitTimer;
     static constexpr int RATE_LIMIT_DELAY_MS = 500; ///< Delay between itch.io API requests (ms).

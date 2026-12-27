@@ -12,10 +12,30 @@ qt_add_executable(tests_utilities
   ${CMAKE_SOURCE_DIR}/src/core/models/ModInfo.cpp
   ${CMAKE_SOURCE_DIR}/src/core/managers/ModManager.h
   ${CMAKE_SOURCE_DIR}/src/core/managers/ModManager.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/managers/ProfileManager.h
+  ${CMAKE_SOURCE_DIR}/src/core/managers/ProfileManager.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/models/ProfileInfo.h
+  ${CMAKE_SOURCE_DIR}/src/core/models/ProfileInfo.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/models/NexusFileInfo.h
+  ${CMAKE_SOURCE_DIR}/src/core/models/NexusFileInfo.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/models/ItchUploadInfo.h
+  ${CMAKE_SOURCE_DIR}/src/core/models/ItchUploadInfo.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/api/NexusModsClient.h
+  ${CMAKE_SOURCE_DIR}/src/core/api/NexusModsClient.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/api/FileDownload.h
+  ${CMAKE_SOURCE_DIR}/src/core/api/FileDownload.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.h
+  ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModUpdateService.h
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModUpdateService.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/services/ItchModUpdateService.h
+  ${CMAKE_SOURCE_DIR}/src/core/services/ItchModUpdateService.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateArchiveExtractor.h
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateArchiveExtractor.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateCleanup.h
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateCleanup.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModConflictDetector.h
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModConflictDetector.cpp
   ${CMAKE_SOURCE_DIR}/src/core/services/UpdaterService.h
   ${CMAKE_SOURCE_DIR}/src/core/services/UpdaterService.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/NexusUrlParser.h
@@ -25,6 +45,7 @@ qt_add_executable(tests_utilities
 target_include_directories(tests_utilities
   PRIVATE
     ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/updater
 )
 
 target_compile_definitions(tests_utilities
@@ -38,7 +59,6 @@ target_link_libraries(tests_utilities
     Qt6::Test
     Qt6::Network
     Qt6::Concurrent
-    zip::zip
     LibArchive::LibArchive
 )
 

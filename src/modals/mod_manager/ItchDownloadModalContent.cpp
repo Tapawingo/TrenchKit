@@ -1,10 +1,9 @@
 #include "ItchDownloadModalContent.h"
-#include "FileSelectionModalContent.h"
+#include "ItchUploadList.h"
 #include "common/modals/MessageModal.h"
 #include <algorithm>
 #include "common/modals/ModalManager.h"
 #include "core/api/ItchClient.h"
-#include "core/api/ItchAuth.h"
 #include "core/utils/ItchUrlParser.h"
 #include "core/utils/Theme.h"
 #include <QPlainTextEdit>
@@ -15,6 +14,7 @@
 #include <QStackedWidget>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QFile>
 #include <QStandardPaths>
 #include <QDir>
 #include <QDesktopServices>
@@ -24,12 +24,10 @@
 #include <QEvent>
 
 ItchDownloadModalContent::ItchDownloadModalContent(ItchClient *client,
-                                                   ItchAuth *auth,
                                                    ModalManager *modalManager,
                                                    QWidget *parent)
     : BaseModalContent(parent)
     , m_client(client)
-    , m_auth(auth)
     , m_modalManager(modalManager)
 {
     setTitle(tr("Download from itch.io"));
@@ -42,6 +40,22 @@ ItchDownloadModalContent::ItchDownloadModalContent(ItchClient *client,
     connect(m_client, &ItchClient::downloadProgress, this, &ItchDownloadModalContent::onDownloadProgress);
     connect(m_client, &ItchClient::downloadFinished, this, &ItchDownloadModalContent::onDownloadFinished);
     connect(m_client, &ItchClient::errorOccurred, this, &ItchDownloadModalContent::onError);
+    connect(m_client, &ItchClient::uploadsFailed, this, [this](const QString &gameId, const QString &error) {
+        if (gameId == m_currentGameId) {
+            onError(error);
+        }
+    });
+
+    connect(this, &BaseModalContent::rejected, this, [this]() {
+        if (isIdle()) {
+            return;
+        }
+        m_client->cancelDownload();
+        for (const ItchDownloadResult &result : std::as_const(m_results)) {
+            QFile::remove(result.filePath);
+        }
+        m_pendingGames.clear(); // Late replies must not go on with the queue.
+    });
 }
 
 void ItchDownloadModalContent::setupUi() {
@@ -151,6 +165,8 @@ void ItchDownloadModalContent::showInputPage() {
 }
 
 void ItchDownloadModalContent::showAuthPage() {
+    m_submitApiKeyButton->setEnabled(true); // The last key may have been refused.
+    retranslateUi(); // Brings back the instructions.
     m_stack->setCurrentIndex(AuthPage);
     updateFooterButtons();
 }
@@ -216,18 +232,7 @@ void ItchDownloadModalContent::onDownloadClicked() {
         );
         connect(modal, &MessageModal::finished, this, [this, modal]() {
             if (modal->clickedButton() == MessageModal::Ok) {
-                m_currentGameIndex = 0;
-                m_results.clear();
-                m_downloadedPaths.clear();
-
-                m_pendingCreator = m_pendingGames[0].creator;
-                m_pendingGameName = m_pendingGames[0].gameName;
-
-                if (!m_client->hasApiKey()) {
-                    showAuthPage();
-                } else {
-                    startDownloadProcess();
-                }
+                startQueue();
             }
             modal->deleteLater();
         });
@@ -235,9 +240,13 @@ void ItchDownloadModalContent::onDownloadClicked() {
         return;
     }
 
+    startQueue();
+}
+
+void ItchDownloadModalContent::startQueue() {
     m_currentGameIndex = 0;
     m_results.clear();
-    m_downloadedPaths.clear();
+    m_errors.clear();
 
     m_pendingCreator = m_pendingGames[0].creator;
     m_pendingGameName = m_pendingGames[0].gameName;
@@ -265,6 +274,8 @@ void ItchDownloadModalContent::onApiKeySubmit() {
 }
 
 void ItchDownloadModalContent::startDownloadProcess() {
+    m_pendingUploads.clear();
+    m_currentDownloadIndex = 0;
     showDownloadPage();
 
     if (m_pendingGames.size() > 1) {
@@ -305,22 +316,31 @@ void ItchDownloadModalContent::startNextDownload() {
 void ItchDownloadModalContent::startNextGame() {
     m_currentGameIndex++;
 
-    if (m_currentGameIndex >= m_pendingGames.size()) {
-        m_statusLabel->setText(tr("All downloads complete!"));
-        m_progressBar->setValue(100);
-        accept();
+    if (m_currentGameIndex < m_pendingGames.size()) {
+        m_pendingCreator = m_pendingGames[m_currentGameIndex].creator;
+        m_pendingGameName = m_pendingGames[m_currentGameIndex].gameName;
+        startDownloadProcess();
         return;
     }
 
-    m_pendingCreator = m_pendingGames[m_currentGameIndex].creator;
-    m_pendingGameName = m_pendingGames[m_currentGameIndex].gameName;
-    m_pendingUploads.clear();
-    m_currentDownloadIndex = 0;
-
-    startDownloadProcess();
+    if (!m_errors.isEmpty()) {
+        MessageModal::warning(m_modalManager, tr("Error"),
+                              tr("These downloads failed:") + QStringLiteral("\n\n") + m_errors.join('\n'));
+    }
+    m_pendingGames.clear();
+    if (m_results.isEmpty()) {
+        showInputPage();
+        return;
+    }
+    m_statusLabel->setText(tr("All downloads complete!"));
+    m_progressBar->setValue(100);
+    accept();
 }
 
 void ItchDownloadModalContent::onGameIdReceived(const QString &gameId, const QString &title, const QString &author) {
+    if (isIdle()) {
+        return;
+    }
     m_currentGameId = gameId;
     m_gameTitle = title;
     m_author = author.isEmpty() ? m_pendingCreator : author;
@@ -335,10 +355,13 @@ void ItchDownloadModalContent::onGameIdReceived(const QString &gameId, const QSt
     m_client->getGameUploads(gameId);
 }
 
-void ItchDownloadModalContent::onUploadsReceived(const QList<ItchUploadInfo> &uploads) {
+void ItchDownloadModalContent::onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads) {
+    if (isIdle() || gameId != m_currentGameId) {
+        return;
+    }
+
     if (uploads.isEmpty()) {
-        MessageModal::warning(m_modalManager, tr("No Files"), tr("No files available for this game."));
-        showInputPage();
+        onError(tr("No files available for this game."));
         return;
     }
 
@@ -350,7 +373,6 @@ void ItchDownloadModalContent::onUploadsReceived(const QList<ItchUploadInfo> &up
     if (sorted.size() == 1) {
         m_pendingUploads = {sorted.first()};
         m_currentDownloadIndex = 0;
-        m_downloadedPaths.clear();
         showDownloadPage();
         startNextDownload();
         return;
@@ -360,27 +382,8 @@ void ItchDownloadModalContent::onUploadsReceived(const QList<ItchUploadInfo> &up
         ? tr("Select Files - Game %1 of %2 - %3").arg(m_currentGameIndex + 1).arg(m_pendingGames.size()).arg(m_gameTitle)
         : tr("Select Files - %1").arg(m_gameTitle);
 
-    QList<FileItem> items;
-    for (const ItchUploadInfo &upload : sorted) {
-        QString displayText = upload.filename;
-
-        if (!upload.displayName.isEmpty()) {
-            displayText = upload.displayName + QString(" (%1)").arg(upload.filename);
-        }
-
-        if (upload.sizeBytes > 0) {
-            displayText += QString(" - %1").arg(formatFileSize(upload.sizeBytes));
-        }
-
-        if (upload.createdAt.isValid()) {
-            displayText += QString(" [%1]").arg(upload.createdAt.toString("yyyy-MM-dd"));
-        }
-
-        items.append({upload.id, displayText});
-    }
-
     auto *fileModal = new FileSelectionModalContent(
-        items,
+        itchUploadItems(sorted),
         selectionTitle,
         tr("Multiple files found. Select one or more (Ctrl+Click or Shift+Click):"),
         true
@@ -388,12 +391,6 @@ void ItchDownloadModalContent::onUploadsReceived(const QList<ItchUploadInfo> &up
 
     connect(fileModal, &FileSelectionModalContent::accepted, this, [this, fileModal, sorted]() {
         QStringList selectedIds = fileModal->getSelectedIds();
-        if (selectedIds.isEmpty()) {
-            MessageModal::warning(m_modalManager, tr("Error"), tr("No files selected."));
-            showInputPage();
-            return;
-        }
-
         m_pendingUploads.clear();
         for (const QString &id : selectedIds) {
             for (const ItchUploadInfo &upload : sorted) {
@@ -405,23 +402,24 @@ void ItchDownloadModalContent::onUploadsReceived(const QList<ItchUploadInfo> &up
         }
 
         m_currentDownloadIndex = 0;
-        m_downloadedPaths.clear();
 
         showDownloadPage();
         startNextDownload();
     });
 
     connect(fileModal, &FileSelectionModalContent::rejected, this, [this]() {
-        showInputPage();
+        startNextGame(); // Skips this game; the ones downloaded before are kept.
     });
 
     m_modalManager->showModal(fileModal);
 }
 
 void ItchDownloadModalContent::onDownloadLinkReceived(const QString &url) {
+    if (isIdle()) {
+        return;
+    }
     if (url.isEmpty()) {
-        MessageModal::warning(m_modalManager, tr("Error"), tr("Failed to get download link."));
-        showInputPage();
+        onError(tr("Failed to get download link."));
         return;
     }
 
@@ -482,10 +480,9 @@ void ItchDownloadModalContent::onDownloadProgress(qint64 received, qint64 total)
 }
 
 void ItchDownloadModalContent::onDownloadFinished(const QString &savePath) {
-    m_downloadedPath = savePath;
-    m_downloadedPaths.append(savePath);
-    emit downloadComplete(savePath);
-
+    if (isIdle()) {
+        return;
+    }
     if (m_currentDownloadIndex < m_pendingUploads.size()) {
         m_results.append({
             savePath,
@@ -497,6 +494,10 @@ void ItchDownloadModalContent::onDownloadFinished(const QString &savePath) {
         });
     }
 
+    startNextFile();
+}
+
+void ItchDownloadModalContent::startNextFile() {
     m_currentDownloadIndex++;
 
     if (m_currentDownloadIndex < m_pendingUploads.size()) {
@@ -508,8 +509,16 @@ void ItchDownloadModalContent::onDownloadFinished(const QString &savePath) {
 }
 
 void ItchDownloadModalContent::onError(const QString &error) {
-    MessageModal::warning(m_modalManager, tr("Error"), error);
-    showInputPage();
+    if (isIdle()) {
+        return;
+    }
+
+    // One failed file must not cost the user the finished ones: note it and go on.
+    const bool fileFailed = m_currentDownloadIndex < m_pendingUploads.size();
+    const QString url = m_pendingGames[m_currentGameIndex].url;
+    m_errors.append((fileFailed ? url + " (" + m_pendingUploads[m_currentDownloadIndex].filename + ")" : url)
+                    + ": " + error);
+    startNextFile();
 }
 
 QString ItchDownloadModalContent::generateTempPath(const QString &fileName) const {
@@ -520,22 +529,6 @@ QString ItchDownloadModalContent::generateTempPath(const QString &fileName) cons
         .arg(fileName);
 
     return QDir(tempDir).filePath(uniqueName);
-}
-
-QString ItchDownloadModalContent::formatFileSize(qint64 bytes) const {
-    const qint64 KB = 1024;
-    const qint64 MB = KB * 1024;
-    const qint64 GB = MB * 1024;
-
-    if (bytes >= GB) {
-        return tr("%1 GB").arg(bytes / static_cast<double>(GB), 0, 'f', 2);
-    } else if (bytes >= MB) {
-        return tr("%1 MB").arg(bytes / static_cast<double>(MB), 0, 'f', 2);
-    } else if (bytes >= KB) {
-        return tr("%1 KB").arg(bytes / static_cast<double>(KB), 0, 'f', 2);
-    } else {
-        return tr("%1 bytes").arg(bytes);
-    }
 }
 
 void ItchDownloadModalContent::changeEvent(QEvent *event) {

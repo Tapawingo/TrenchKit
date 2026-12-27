@@ -8,7 +8,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPointer>
-#include <QFile>
+#include "FileDownload.h"
 #include "core/models/ItchUploadInfo.h"
 
 /**
@@ -39,6 +39,9 @@ public slots:
      * @brief Fetches the upload list for a game; emits @c uploadsReceived.
      */
     void getGameUploads(const QString &gameId);
+
+    /// The error in @p body, empty if there is none: itch.io reports errors with HTTP status 200.
+    static QString responseError(const QJsonObject &body);
     /**
      * @brief Requests a download URL for an upload; emits @c downloadLinkReceived.
      */
@@ -57,7 +60,11 @@ signals:
     /**
      * @brief Emitted after @c getGameUploads() with the full upload list.
      */
-    void uploadsReceived(QList<ItchUploadInfo> uploads);
+    void uploadsReceived(QString gameId, QList<ItchUploadInfo> uploads);
+    /**
+     * @brief Emitted instead of @c errorOccurred() when @c getGameUploads() fails, so only its caller reacts.
+     */
+    void uploadsFailed(QString gameId, QString message);
     /**
      * @brief Emitted after @c getDownloadLink() with the CDN URL.
      */
@@ -71,20 +78,15 @@ signals:
 
 private:
     QNetworkRequest makeRequest(const QUrl &url, bool useAuth = true) const;
-    QString formatNetworkError(const QString &context,
-                              QNetworkReply *reply,
-                              const QByteArray &body) const;
     void saveApiKey();
     void loadApiKey();
 
     QNetworkAccessManager m_nam;
     QPointer<QNetworkReply> m_gameIdReply;
-    QPointer<QNetworkReply> m_uploadsReply;
     QPointer<QNetworkReply> m_linkReply;
-    QPointer<QNetworkReply> m_downloadReply;
 
     QString m_apiKey;
-    QFile m_downloadFile;
+    FileDownload m_download;
 
     static constexpr const char* API_BASE = "https://itch.io/api/1";
 };

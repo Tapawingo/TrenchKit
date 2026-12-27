@@ -1,4 +1,6 @@
 #include "NexusModsClient.h"
+#include "core/utils/AbortReply.h"
+#include "core/utils/NetworkError.h"
 #include <QSettings>
 #include <QNetworkRequest>
 #include <QUrlQuery>
@@ -10,6 +12,9 @@
 NexusModsClient::NexusModsClient(QObject *parent)
     : QObject(parent)
 {
+    connect(&m_download, &FileDownload::progress, this, &NexusModsClient::downloadProgress);
+    connect(&m_download, &FileDownload::finished, this, &NexusModsClient::downloadFinished);
+    connect(&m_download, &FileDownload::failed, this, &NexusModsClient::errorOccurred);
     loadApiKey();
 }
 
@@ -39,10 +44,7 @@ void NexusModsClient::loadApiKey() {
 }
 
 void NexusModsClient::getModInfo(const QString &modId) {
-    if (m_modInfoReply) {
-        m_modInfoReply->abort();
-        m_modInfoReply->deleteLater();
-    }
+    abortReply(m_modInfoReply, this);
 
     QUrl url(QStringLiteral("%1/games/%2/mods/%3.json")
                 .arg(API_BASE, GAME_DOMAIN, modId));
@@ -59,8 +61,6 @@ void NexusModsClient::getModInfo(const QString &modId) {
 
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-
-        handleRateLimitHeaders(reply);
 
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
@@ -91,35 +91,22 @@ void NexusModsClient::getModInfo(const QString &modId) {
 }
 
 void NexusModsClient::getModFiles(const QString &modId) {
-    if (m_filesReply) {
-        m_filesReply->abort();
-        m_filesReply->deleteLater();
-    }
-
     QUrl url(QStringLiteral("%1/games/%2/mods/%3/files.json")
                 .arg(API_BASE, GAME_DOMAIN, modId));
 
-    m_filesReply = m_nam.get(makeRequest(url));
+    // Not aborted by the next call: an update check and a dialog may ask for different ids at the same time.
+    QNetworkReply *reply = m_nam.get(makeRequest(url));
 
-    connect(m_filesReply, &QNetworkReply::finished, this, [this]() {
-        if (!m_filesReply) {
-            return;
-        }
-
-        QNetworkReply *reply = m_filesReply;
-        m_filesReply = nullptr;
-
+    connect(reply, &QNetworkReply::finished, this, [this, reply, modId]() {
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-
-        handleRateLimitHeaders(reply);
 
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
                 clearApiKey();
-                emit errorOccurred(QStringLiteral("Invalid API key. Please authenticate again."));
+                emit modFilesFailed(modId, QStringLiteral("Invalid API key. Please authenticate again."));
             } else {
-                emit errorOccurred(formatNetworkError(QStringLiteral("Failed to fetch mod files"), reply, body));
+                emit modFilesFailed(modId, formatNetworkError(QStringLiteral("Failed to fetch mod files"), reply, body));
             }
             reply->deleteLater();
             return;
@@ -127,7 +114,7 @@ void NexusModsClient::getModFiles(const QString &modId) {
 
         QJsonDocument doc = QJsonDocument::fromJson(body);
         if (!doc.isObject()) {
-            emit errorOccurred(QStringLiteral("Invalid response format from Nexus Mods API"));
+            emit modFilesFailed(modId, QStringLiteral("Invalid response format from Nexus Mods API"));
             reply->deleteLater();
             return;
         }
@@ -163,17 +150,14 @@ void NexusModsClient::getModFiles(const QString &modId) {
             }
         }
 
-        emit modFilesReceived(files);
+        emit modFilesReceived(modId, files);
         reply->deleteLater();
     });
 }
 
 void NexusModsClient::getDownloadLink(const QString &modId, const QString &fileId,
                                       const QString &key, const QString &expires) {
-    if (m_linkReply) {
-        m_linkReply->abort();
-        m_linkReply->deleteLater();
-    }
+    abortReply(m_linkReply, this);
 
     QUrl url(QStringLiteral("%1/games/%2/mods/%3/files/%4/download_link.json")
                 .arg(API_BASE, GAME_DOMAIN, modId, fileId));
@@ -197,8 +181,6 @@ void NexusModsClient::getDownloadLink(const QString &modId, const QString &fileI
 
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-
-        handleRateLimitHeaders(reply);
 
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
@@ -245,74 +227,15 @@ void NexusModsClient::getDownloadLink(const QString &modId, const QString &fileI
 }
 
 void NexusModsClient::downloadFile(const QUrl &url, const QString &savePath) {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-    }
-
-    if (m_downloadFile.isOpen()) {
-        m_downloadFile.close();
-    }
-
-    m_downloadFile.setFileName(savePath);
-    if (!m_downloadFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        emit errorOccurred(QStringLiteral("Failed to open file for writing: ") + savePath);
-        return;
-    }
-
+    // Not makeRequest(): the key must not go to the file server.
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("TrenchKit/1.0.1"));
-
-    m_downloadReply = m_nam.get(request);
-
-    connect(m_downloadReply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
-        emit downloadProgress(received, total);
-    });
-
-    connect(m_downloadReply, &QNetworkReply::readyRead, this, [this]() {
-        if (!m_downloadReply || !m_downloadFile.isOpen()) {
-            return;
-        }
-        m_downloadFile.write(m_downloadReply->readAll());
-    });
-
-    connect(m_downloadReply, &QNetworkReply::finished, this, [this, savePath]() {
-        if (!m_downloadReply) {
-            return;
-        }
-
-        QNetworkReply *reply = m_downloadReply;
-        m_downloadReply = nullptr;
-
-        if (m_downloadFile.isOpen()) {
-            m_downloadFile.write(reply->readAll());
-            m_downloadFile.close();
-        }
-
-        if (reply->error() != QNetworkReply::NoError) {
-            emit errorOccurred(formatNetworkError(QStringLiteral("Download failed"), reply, QByteArray()));
-            QFile::remove(savePath);
-            reply->deleteLater();
-            return;
-        }
-
-        emit downloadFinished(savePath);
-        reply->deleteLater();
-    });
+    request.setTransferTimeout(30000);
+    m_download.start(m_nam, request, savePath);
 }
 
 void NexusModsClient::cancelDownload() {
-    if (m_downloadReply) {
-        m_downloadReply->abort();
-        m_downloadReply->deleteLater();
-        m_downloadReply = nullptr;
-    }
-
-    if (m_downloadFile.isOpen()) {
-        QString path = m_downloadFile.fileName();
-        m_downloadFile.close();
-        QFile::remove(path);
-    }
+    m_download.cancel();
 }
 
 QNetworkRequest NexusModsClient::makeRequest(const QUrl &url) const {
@@ -321,50 +244,4 @@ QNetworkRequest NexusModsClient::makeRequest(const QUrl &url) const {
     request.setRawHeader("apikey", m_apiKey.toUtf8());
     request.setTransferTimeout(30000);
     return request;
-}
-
-QString NexusModsClient::formatNetworkError(const QString &context,
-                                           QNetworkReply *reply,
-                                           const QByteArray &body) const {
-    QStringList parts;
-    parts << context;
-
-    if (reply) {
-        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (httpStatus > 0) {
-            parts << QStringLiteral("HTTP %1").arg(httpStatus);
-        }
-
-        const QString err = reply->errorString().trimmed();
-        if (!err.isEmpty()) {
-            parts << err;
-        }
-    }
-
-    const QString snippet = QString::fromUtf8(body.left(200)).trimmed();
-    if (!snippet.isEmpty()) {
-        QString cleaned = snippet;
-        cleaned.replace('\n', ' ');
-        cleaned.replace('\r', ' ');
-        parts << QStringLiteral("Response: %1").arg(cleaned);
-    }
-
-    return parts.join(QStringLiteral(" - "));
-}
-
-void NexusModsClient::handleRateLimitHeaders(QNetworkReply *reply) {
-    if (!reply) {
-        return;
-    }
-
-    const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (httpStatus == 429) {
-        bool ok = false;
-        int resetTime = reply->rawHeader("X-RL-Daily-Reset").toInt(&ok);
-        if (ok) {
-            emit rateLimitExceeded(resetTime);
-        } else {
-            emit rateLimitExceeded(3600);
-        }
-    }
 }

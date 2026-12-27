@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+# One run at a time: expanding a draft that another run already expanded would repeat its lines.
+concurrency: release-drafter
+
 permissions:
   contents: read
 
@@ -13,7 +16,23 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Test the changelog script
+        run: node --test .github/scripts/changelog.test.js
+
       - uses: release-drafter/release-drafter@v6
+        id: drafter
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Add the changelog entries listed in PR descriptions
+        uses: actions/github-script@v7
+        env:
+          RELEASE_ID: ${{ steps.drafter.outputs.id }}
+        with:
+          script: |
+            const { run } = require('./.github/scripts/changelog.js');
+            await run({ github, context, releaseId: process.env.RELEASE_ID });

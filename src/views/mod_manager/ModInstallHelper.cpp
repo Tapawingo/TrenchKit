@@ -4,7 +4,6 @@
 #include "common/modals/ModalManager.h"
 #include "core/managers/ModManager.h"
 #include "core/utils/ArchiveExtractor.h"
-#include "core/utils/PakFileReader.h"
 #include <QDebug>
 #include <QFile>
 #include <QFileInfo>
@@ -12,15 +11,19 @@
 void ModInstallHelper::installFromFile(ModManager *modManager, ModalManager *modalManager,
                                        const QString &filePath, const Metadata &meta,
                                        bool deleteFileWhenDone, QObject *context,
-                                       std::function<void(bool)> onDone) {
+                                       std::function<void(const QStringList &)> onDone,
+                                       CancelTokenPtr token) {
+    if (!token) {
+        token = std::make_shared<CancelToken>();
+    }
     qDebug() << "ModInstallHelper::installFromFile" << filePath
              << "name:" << meta.customModName << "author:" << meta.author
              << "nexusModId:" << meta.nexusModId << "itchGameId:" << meta.itchGameId;
 
     if (!ArchiveExtractor::isArchiveFile(filePath)) {
         // A bare .pak (or something claiming to be one; addModAsync() rejects anything that isn't).
-        installPaksSequentially(modManager, modalManager, {filePath}, meta, context, false,
-            [onDone, filePath, deleteFileWhenDone](bool installed) {
+        installPaksSequentially(modManager, modalManager, {filePath}, meta, context, token, {},
+            [onDone, filePath, deleteFileWhenDone](const QStringList &installed) {
                 if (deleteFileWhenDone) {
                     QFile::remove(filePath);
                 }
@@ -37,13 +40,14 @@ void ModInstallHelper::installFromFile(ModManager *modManager, ModalManager *mod
 
             if (result.cancelled) {
                 ArchiveExtractor::cleanupTempDir(result.tempDir);
+                onDone({});
                 return;
             }
 
             if (!result.success) {
                 MessageModal::warning(modalManager, QObject::tr("Error"), result.error);
                 ArchiveExtractor::cleanupTempDir(result.tempDir);
-                onDone(false);
+                onDone({});
                 return;
             }
 
@@ -51,19 +55,25 @@ void ModInstallHelper::installFromFile(ModManager *modManager, ModalManager *mod
                 MessageModal::warning(modalManager, QObject::tr("Error"),
                                       QObject::tr("No .pak files found in archive"));
                 ArchiveExtractor::cleanupTempDir(result.tempDir);
-                onDone(false);
+                onDone({});
                 return;
             }
 
-            const auto finish = [=](bool anyInstalled) {
+            const auto finish = [=](const QStringList &installed) {
                 ArchiveExtractor::cleanupTempDir(result.tempDir);
-                onDone(anyInstalled);
+                onDone(installed);
             };
 
             if (result.pakFiles.size() == 1) {
-                installPaksSequentially(modManager, modalManager, result.pakFiles, meta, context, false, finish);
+                installPaksSequentially(modManager, modalManager, result.pakFiles, meta, context, token, {},
+                                        finish);
                 return;
             }
+
+            // The site's name and file name describe the download, not each of several paks in it.
+            Metadata pakMeta = meta;
+            pakMeta.customModName.clear();
+            pakMeta.fileName.clear();
 
             QStringList fileNames;
             for (const QString &path : result.pakFiles) {
@@ -82,58 +92,34 @@ void ModInstallHelper::installFromFile(ModManager *modManager, ModalManager *mod
                         }
                     }
                 }
-                installPaksSequentially(modManager, modalManager, selectedPaks, meta, context, false, finish);
+                installPaksSequentially(modManager, modalManager, selectedPaks, pakMeta, context, token, {}, finish);
             });
             QObject::connect(fileModal, &FileSelectionModalContent::rejected, context,
-                             [finish]() { finish(false); });
+                             [finish]() { finish({}); });
 
             modalManager->showModal(fileModal);
-        });
+        }, token);
 }
 
 void ModInstallHelper::installPaksSequentially(ModManager *modManager, ModalManager *modalManager,
                                                const QStringList &pakPaths, const Metadata &meta,
-                                               QObject *context, bool anyInstalledSoFar,
-                                               const std::function<void(bool)> &onDone) {
-    if (pakPaths.isEmpty()) {
-        onDone(anyInstalledSoFar);
+                                               QObject *context, const CancelTokenPtr &token,
+                                               const QStringList &installedSoFar,
+                                               const std::function<void(const QStringList &)> &onDone) {
+    if (pakPaths.isEmpty() || token->isCancelled()) {
+        onDone(installedSoFar);
         return;
     }
 
     const QString pakPath = pakPaths.first();
-    const QStringList rest = pakPaths.mid(1);
-    installOnePak(modManager, modalManager, pakPath, meta, context, [=](bool installed) {
-        installPaksSequentially(modManager, modalManager, rest, meta, context,
-                                anyInstalledSoFar || installed, onDone);
-    });
-}
+    const QString fileName = QFileInfo(!meta.fileName.isEmpty() ? meta.fileName : pakPath).completeBaseName();
+    const QString modName = !meta.customModName.isEmpty() ? meta.customModName : fileName;
 
-void ModInstallHelper::installOnePak(ModManager *modManager, ModalManager *modalManager,
-                                     const QString &pakPath, const Metadata &meta,
-                                     QObject *context, const std::function<void(bool)> &onDone) {
-    QString normalizedPath = pakPath;
-    if (!normalizedPath.endsWith(".pak", Qt::CaseInsensitive)) {
-        auto parseResult = PakFileReader::extractFilePaths(normalizedPath);
-        if (parseResult.success) {
-            const QFileInfo fileInfo(normalizedPath);
-            QString newPath = fileInfo.path() + "/" + fileInfo.completeBaseName() + ".pak";
-            if (QFile::exists(newPath)) {
-                QFile::remove(newPath);
-            }
-            if (QFile::rename(normalizedPath, newPath)) {
-                normalizedPath = newPath;
-            }
-        }
-    }
+    qDebug() << "ModInstallHelper: installing" << pakPath << "name:" << modName << "author:" << meta.author;
 
-    const QString modName = !meta.customModName.isEmpty() ? meta.customModName
-                                                          : QFileInfo(normalizedPath).completeBaseName();
-
-    qDebug() << "ModInstallHelper::installOnePak" << normalizedPath << "name:" << modName
-             << "author:" << meta.author;
-
-    modManager->addModAsync(normalizedPath, {
-            .name = modName,
+    modManager->addModAsync(pakPath, {
+            .name = meta.customModName,
+            .fileName = meta.fileName,
             .nexusModId = meta.nexusModId,
             .nexusFileId = meta.nexusFileId,
             .nexusUrl = meta.nexusUrl,
@@ -142,13 +128,13 @@ void ModInstallHelper::installOnePak(ModManager *modManager, ModalManager *modal
             .version = meta.version,
             .itchGameId = meta.itchGameId,
             .itchUrl = meta.itchUrl,
-            .itchUploadId = meta.itchUploadId,
             .uploadDate = meta.uploadDate
-        }, context, [modalManager, modName, onDone](bool added) {
-        if (!added) {
+        }, context, [=, rest = pakPaths.mid(1)](bool added) {
+        if (!added && !token->isCancelled()) {
             MessageModal::warning(modalManager, QObject::tr("Error"),
                                   QObject::tr("Failed to add mod: %1").arg(modName));
         }
-        onDone(added);
-    });
+        installPaksSequentially(modManager, modalManager, rest, meta, context, token,
+                                added ? installedSoFar + QStringList{modName} : installedSoFar, onDone);
+    }, token);
 }

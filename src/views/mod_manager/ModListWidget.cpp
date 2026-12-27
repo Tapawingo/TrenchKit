@@ -5,6 +5,7 @@
 #include "common/modals/MessageModal.h"
 #include "common/modals/ProgressModal.h"
 #include "ModEnableProgress.h"
+#include "ModInstallHelper.h"
 #include "common/modals/InputModal.h"
 #include "modals/mod_manager/AddModModalContent.h"
 #include "modals/mod_manager/ModMetadataModalContent.h"
@@ -278,9 +279,9 @@ void ModListWidget::refreshModList() {
         connect(modRow, &ModRowWidget::conflictDetailsRequested,
                 this, &ModListWidget::onConflictDetailsRequested);
         connect(modRow, &ModRowWidget::registerWithNexusRequested,
-                this, &ModListWidget::onRegisterWithNexusRequested);
+                this, [this](const QString &modId) { registerWithNexus({modId}); });
         connect(modRow, &ModRowWidget::registerWithItchRequested,
-                this, &ModListWidget::onRegisterWithItchRequested);
+                this, [this](const QString &modId) { registerWithItch({modId}); });
         connect(modRow, &ModRowWidget::contextMenuRequested,
                 this, [this](const QPoint &globalPos) {
             if (!m_modList) {
@@ -493,8 +494,8 @@ void ModListWidget::onModEnabledChanged(const QString &modId, bool enabled) {
 
     if (enabled) {
         enableModsInBackground({modId});
-    } else {
-        m_modManager->disableMod(modId);
+    } else if (!m_modManager->disableMod(modId)) {
+        refreshModList(); // Still on, but the checkbox already shows off.
     }
 }
 
@@ -569,18 +570,17 @@ void ModListWidget::onAddModClicked() {
         return;
     }
 
-    auto *modal = new AddModModalContent(m_modManager, m_nexusClient, m_nexusAuth, m_itchClient, m_itchAuth, m_modalManager);
+    auto *modal = new AddModModalContent(m_modManager, m_nexusClient, m_nexusAuth, m_itchClient, m_modalManager);
     connect(modal, &AddModModalContent::modAdded, this, &ModListWidget::modAdded);
     m_modalManager->showModal(modal);
 }
 
 void ModListWidget::onRemoveModClicked() {
-    if (!m_modManager || !m_modalManager) {
-        return;
-    }
+    askToRemove(getSelectedModIds());
+}
 
-    QStringList modIds = getSelectedModIds();
-    if (modIds.isEmpty()) {
+void ModListWidget::askToRemove(const QStringList &modIds) {
+    if (!m_modManager || !m_modalManager) {
         return;
     }
 
@@ -671,18 +671,19 @@ static QStringList applyMoveDown(const QStringList &order, const QList<int> &sel
     return result;
 }
 
-void ModListWidget::onMoveUpClicked() {
-    if (!m_modManager) return;
+void ModListWidget::moveSelected(bool up) {
+    // A search shows only part of the list, so its rows are not load-order positions.
+    if (!m_modManager || isFilterActive()) return;
 
-    QList<int> rows = getSelectedRows();
-    if (rows.isEmpty() || rows.first() <= 0) return;
+    const QList<int> rows = getSelectedRows();
+    if (rows.isEmpty() || (up ? rows.first() <= 0 : rows.last() >= m_modList->count() - 1)) return;
 
     QStringList currentOrder;
     currentOrder.reserve(m_modList->count());
     for (int i = 0; i < m_modList->count(); ++i)
         currentOrder.append(m_modList->item(i)->data(Qt::UserRole).toString());
 
-    QStringList newOrder = applyMoveUp(currentOrder, rows);
+    const QStringList newOrder = up ? applyMoveUp(currentOrder, rows) : applyMoveDown(currentOrder, rows);
 
     QMap<QString, int> priorities;
     for (int i = 0; i < newOrder.size(); ++i)
@@ -690,36 +691,6 @@ void ModListWidget::onMoveUpClicked() {
     m_modManager->batchSetModPriorities(priorities);
 
     emit modReordered();
-}
-
-void ModListWidget::onMoveDownClicked() {
-    if (!m_modManager) return;
-
-    QList<int> rows = getSelectedRows();
-    if (rows.isEmpty() || rows.last() >= m_modList->count() - 1) return;
-
-    QStringList currentOrder;
-    currentOrder.reserve(m_modList->count());
-    for (int i = 0; i < m_modList->count(); ++i)
-        currentOrder.append(m_modList->item(i)->data(Qt::UserRole).toString());
-
-    QStringList newOrder = applyMoveDown(currentOrder, rows);
-
-    QMap<QString, int> priorities;
-    for (int i = 0; i < newOrder.size(); ++i)
-        priorities[newOrder[i]] = i;
-    m_modManager->batchSetModPriorities(priorities);
-
-    emit modReordered();
-}
-
-QString ModListWidget::getSelectedModId() const {
-    QListWidgetItem *item = m_modList->currentItem();
-    if (!item) {
-        return QString();
-    }
-
-    return item->data(Qt::UserRole).toString();
 }
 
 QStringList ModListWidget::getSelectedModIds() const {
@@ -890,9 +861,15 @@ bool ModListWidget::isFilterActive() const {
     return !m_filterText.isEmpty();
 }
 
+/// Links come from mods and shared profiles; anything but a web page (such as file:) could start a program.
+static QUrl webUrl(const QString &text) {
+    const QUrl url(text);
+    return url.scheme() == QStringLiteral("https") || url.scheme() == QStringLiteral("http") ? url : QUrl();
+}
+
 QUrl ModListWidget::buildNexusUrl(const ModInfo &mod) const {
-    if (!mod.nexusUrl.isEmpty()) {
-        return QUrl(mod.nexusUrl);
+    if (const QUrl url = webUrl(mod.nexusUrl); !url.isEmpty()) {
+        return url;
     }
     if (!mod.nexusModId.isEmpty()) {
         return QUrl(QStringLiteral("https://www.nexusmods.com/foxhole/mods/%1").arg(mod.nexusModId));
@@ -901,10 +878,7 @@ QUrl ModListWidget::buildNexusUrl(const ModInfo &mod) const {
 }
 
 QUrl ModListWidget::buildItchUrl(const ModInfo &mod) const {
-    if (mod.itchUrl.isEmpty()) {
-        return {};
-    }
-    return QUrl(mod.itchUrl);
+    return webUrl(mod.itchUrl);
 }
 
 void ModListWidget::showSelectionContextMenu(const QPoint &globalPos) {
@@ -932,16 +906,17 @@ void ModListWidget::showSelectionContextMenu(const QPoint &globalPos) {
 
     QAction *registerNexus = menu.addAction(tr("Register with Nexus Mods"));
     QAction *registerItch = menu.addAction(tr("Register with itch.io"));
-    QAction *removeSelected = nullptr;
+    QAction *openNexus = nullptr;
+    QAction *openItch = nullptr;
+    QAction *renameAction = nullptr;
+    QAction *editMetaAction = nullptr;
+    QUrl nexusUrl;
+    QUrl itchUrl;
 
     if (selectedCount == 1) {
-        ModInfo mod = m_modManager->getMod(singleModId);
-        QUrl nexusUrl = buildNexusUrl(mod);
-        QUrl itchUrl = buildItchUrl(mod);
-
-        QAction *openNexus = nullptr;
-        QAction *openItch = nullptr;
-
+        const ModInfo mod = m_modManager->getMod(singleModId);
+        nexusUrl = buildNexusUrl(mod);
+        itchUrl = buildItchUrl(mod);
         if (!nexusUrl.isEmpty()) {
             openNexus = menu.addAction(tr("Open Nexus Mods Page"));
         }
@@ -949,40 +924,11 @@ void ModListWidget::showSelectionContextMenu(const QPoint &globalPos) {
             openItch = menu.addAction(tr("Open itch.io Page"));
         }
         menu.addSeparator();
-        QAction *renameAction = menu.addAction(tr("Rename"));
-        QAction *editMetaAction = menu.addAction(tr("Edit Metadata"));
-        menu.addSeparator();
-        QAction *removeAction = menu.addAction(tr("Remove"));
-
-        QAction *selectedAction = menu.exec(globalPos);
-        if (!selectedAction) {
-            return;
-        }
-
-        if (selectedAction == enableSelected) {
-            enableModsInBackground(modIds);
-        } else if (selectedAction == disableSelected) {
-            m_modManager->disableMods(modIds);
-        } else if (selectedAction == registerNexus) {
-            startNexusRegistrationQueue(modIds);
-        } else if (selectedAction == registerItch) {
-            startItchRegistrationQueue(modIds);
-        } else if (selectedAction == openNexus && !nexusUrl.isEmpty()) {
-            QDesktopServices::openUrl(nexusUrl);
-        } else if (selectedAction == openItch && !itchUrl.isEmpty()) {
-            QDesktopServices::openUrl(itchUrl);
-        } else if (selectedAction == renameAction) {
-            onRenameRequested(singleModId);
-        } else if (selectedAction == editMetaAction) {
-            onEditMetaRequested(singleModId);
-        } else if (selectedAction == removeAction) {
-            onRemoveModClicked();
-        }
-        return;
+        renameAction = menu.addAction(tr("Rename"));
+        editMetaAction = menu.addAction(tr("Edit Metadata"));
     }
-
     menu.addSeparator();
-    removeSelected = menu.addAction(tr("Remove Selected"));
+    QAction *removeAction = menu.addAction(selectedCount == 1 ? tr("Remove") : tr("Remove Selected"));
 
     QAction *selectedAction = menu.exec(globalPos);
     if (!selectedAction) {
@@ -994,10 +940,18 @@ void ModListWidget::showSelectionContextMenu(const QPoint &globalPos) {
     } else if (selectedAction == disableSelected) {
         m_modManager->disableMods(modIds);
     } else if (selectedAction == registerNexus) {
-        startNexusRegistrationQueue(modIds);
+        registerWithNexus(modIds);
     } else if (selectedAction == registerItch) {
-        startItchRegistrationQueue(modIds);
-    } else if (selectedAction == removeSelected) {
+        registerWithItch(modIds);
+    } else if (selectedAction == openNexus) {
+        QDesktopServices::openUrl(nexusUrl);
+    } else if (selectedAction == openItch) {
+        QDesktopServices::openUrl(itchUrl);
+    } else if (selectedAction == renameAction) {
+        onRenameRequested(singleModId);
+    } else if (selectedAction == editMetaAction) {
+        onEditMetaRequested(singleModId);
+    } else if (selectedAction == removeAction) {
         onRemoveModClicked();
     }
 }
@@ -1043,28 +997,7 @@ void ModListWidget::onEditMetaRequested(const QString &modId) {
 }
 
 void ModListWidget::onRemoveRequested(const QString &modId) {
-    if (!m_modManager || !m_modalManager) {
-        return;
-    }
-
-    ModInfo mod = m_modManager->getMod(modId);
-    auto *modal = new MessageModal(
-        "Remove Mod",
-        QString("Are you sure you want to remove '%1'?").arg(mod.name),
-        MessageModal::Question,
-        MessageModal::Yes | MessageModal::No
-    );
-    connect(modal, &MessageModal::finished, this, [this, modal, modId, mod]() {
-        if (modal->clickedButton() == MessageModal::Yes) {
-            QString modName = mod.name;
-            if (!m_modManager->removeMod(modId)) {
-                MessageModal::warning(m_modalManager, "Error", "Failed to remove mod");
-            } else {
-                emit modRemoved(modName);
-            }
-        }
-    });
-    m_modalManager->showModal(modal);
+    askToRemove({modId});
 }
 
 void ModListWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *auth) {
@@ -1072,9 +1005,8 @@ void ModListWidget::setNexusServices(NexusModsClient *client, NexusModsAuth *aut
     m_nexusAuth = auth;
 }
 
-void ModListWidget::setItchServices(ItchClient *client, ItchAuth *auth) {
+void ModListWidget::setItchClient(ItchClient *client) {
     m_itchClient = client;
-    m_itchAuth = auth;
 }
 
 void ModListWidget::setUpdateService(ModUpdateService *service) {
@@ -1086,7 +1018,10 @@ void ModListWidget::setUpdateService(ModUpdateService *service) {
 
     if (m_updateService) {
         connect(m_updateService, &ModUpdateService::updateFound,
-                this, &ModListWidget::onUpdateFound);
+                this, [this](const QString &modId, const ModUpdateInfo &info) {
+            showUpdateAvailable(modId, info.availableVersion);
+        });
+        connect(m_updateService, &ModUpdateService::errorOccurred, this, &ModListWidget::onUpdateCheckError);
         connect(m_updateService, &ModUpdateService::checkComplete,
                 this, &ModListWidget::onUpdateCheckComplete);
     }
@@ -1101,9 +1036,12 @@ void ModListWidget::setItchUpdateService(ItchModUpdateService *service) {
 
     if (m_itchUpdateService) {
         connect(m_itchUpdateService, &ItchModUpdateService::updateFound,
-                this, &ModListWidget::onItchUpdateFound);
+                this, [this](const QString &modId, const ItchUpdateInfo &info) {
+            showUpdateAvailable(modId, info.availableVersion);
+        });
+        connect(m_itchUpdateService, &ItchModUpdateService::errorOccurred, this, &ModListWidget::onUpdateCheckError);
         connect(m_itchUpdateService, &ItchModUpdateService::checkComplete,
-                this, &ModListWidget::onItchUpdateCheckComplete);
+                this, &ModListWidget::onUpdateCheckComplete);
     }
 }
 
@@ -1111,30 +1049,37 @@ void ModListWidget::onCheckUpdatesClicked() {
     m_checkUpdatesButton->setEnabled(false);
     m_checkUpdatesButton->setText(tr("Checking..."));
 
-    m_pendingUpdateChecks = 0;
+    // Counted before the start: a service without mods to check finishes at once.
+    m_pendingUpdateChecks = (m_updateService ? 1 : 0) + (m_itchUpdateService ? 1 : 0);
     m_totalUpdatesFound = 0;
+    m_updateCheckErrors.clear();
 
     if (m_updateService) {
-        m_pendingUpdateChecks++;
         m_updateService->checkAllModsForUpdates();
     }
 
     if (m_itchUpdateService) {
-        m_pendingUpdateChecks++;
         m_itchUpdateService->checkAllModsForUpdates();
     }
 }
 
-void ModListWidget::onUpdateFound(const QString &modId, const ModUpdateInfo &updateInfo) {
+void ModListWidget::showUpdateAvailable(const QString &modId, const QString &version) {
     for (int i = 0; i < m_modList->count(); ++i) {
         QListWidgetItem *item = m_modList->item(i);
         if (item && item->data(Qt::UserRole).toString() == modId) {
             auto *rowWidget = qobject_cast<ModRowWidget*>(m_modList->itemWidget(item));
             if (rowWidget) {
-                rowWidget->setUpdateAvailable(true, updateInfo.availableVersion);
+                rowWidget->setUpdateAvailable(true, version);
             }
             break;
         }
+    }
+}
+
+void ModListWidget::onUpdateCheckError(const QString &error) {
+    // The check at the start of the app stays quiet, or every start without internet would open a dialog.
+    if (m_pendingUpdateChecks > 0) {
+        m_updateCheckErrors.append(error);
     }
 }
 
@@ -1149,33 +1094,11 @@ void ModListWidget::onUpdateCheckComplete(int updatesFound) {
         QTimer::singleShot(5000, this, [this]() {
             m_checkUpdatesButton->setText(tr("Check for Updates"));
         });
-    }
-}
 
-void ModListWidget::onItchUpdateFound(const QString &modId, const ItchUpdateInfo &updateInfo) {
-    for (int i = 0; i < m_modList->count(); ++i) {
-        QListWidgetItem *item = m_modList->item(i);
-        if (item && item->data(Qt::UserRole).toString() == modId) {
-            auto *rowWidget = qobject_cast<ModRowWidget*>(m_modList->itemWidget(item));
-            if (rowWidget) {
-                rowWidget->setUpdateAvailable(true, updateInfo.availableVersion);
-            }
-            break;
+        if (!m_updateCheckErrors.isEmpty()) {
+            MessageModal::warning(m_modalManager, tr("Error"), m_updateCheckErrors.join(QStringLiteral("\n\n")));
+            m_updateCheckErrors.clear();
         }
-    }
-}
-
-void ModListWidget::onItchUpdateCheckComplete(int updatesFound) {
-    m_totalUpdatesFound += updatesFound;
-    m_pendingUpdateChecks--;
-
-    if (m_pendingUpdateChecks <= 0) {
-        m_checkUpdatesButton->setEnabled(true);
-        m_checkUpdatesButton->setText(tr("Check for Updates (%1)").arg(m_totalUpdatesFound));
-
-        QTimer::singleShot(5000, this, [this]() {
-            m_checkUpdatesButton->setText(tr("Check for Updates"));
-        });
     }
 }
 
@@ -1214,10 +1137,29 @@ void ModListWidget::onUpdateRequested(const QString &modId) {
     if (!mod.nexusModId.isEmpty() && m_nexusClient && m_updateService && m_updateService->hasUpdate(modId)) {
         ModUpdateInfo updateInfo = m_updateService->getUpdateInfo(modId);
         auto *modal = new ModUpdateModalContent(mod, updateInfo, m_modManager, m_nexusClient, m_modalManager);
-        connect(modal, &ModUpdateModalContent::accepted, this, hideUpdateButton);
+        connect(modal, &ModUpdateModalContent::accepted, this, [this, modId, hideUpdateButton]() {
+            hideUpdateButton();
+            m_updateService->clearUpdateForMod(modId);
+        });
         m_modalManager->showModal(modal);
     } else if (!mod.itchGameId.isEmpty() && m_itchClient && m_itchUpdateService && m_itchUpdateService->hasUpdate(modId)) {
         ItchUpdateInfo updateInfo = m_itchUpdateService->getUpdateInfo(modId);
+
+        const auto startUpdate = [this, mod, updateInfo, finalizeItchUpdate](const ItchUploadInfo &upload) {
+            ItchUpdateInfo selectedUpdateInfo = updateInfo;
+            selectedUpdateInfo.availableUploadId = upload.id;
+            selectedUpdateInfo.availableUploadDate = upload.createdAt;
+            selectedUpdateInfo.availableVersion = extractVersionFromFilename(upload.filename);
+            if (selectedUpdateInfo.availableVersion.isEmpty()) {
+                selectedUpdateInfo.availableVersion = QString("Updated: %1")
+                    .arg(selectedUpdateInfo.availableUploadDate.toString("yyyy-MM-dd"));
+            }
+
+            auto *modal = new ItchModUpdateModalContent(
+                mod, selectedUpdateInfo, m_modManager, m_itchClient, m_modalManager);
+            connect(modal, &ItchModUpdateModalContent::accepted, this, finalizeItchUpdate);
+            m_modalManager->showModal(modal);
+        };
 
         // Check if any upload matches the current filename
         ItchUploadInfo matchingUpload;
@@ -1235,20 +1177,7 @@ void ModListWidget::onUpdateRequested(const QString &modId) {
 
         // If we found a matching filename, auto-select it and skip the file selection modal
         if (hasMatchingFilename) {
-            ItchUpdateInfo selectedUpdateInfo = updateInfo;
-            selectedUpdateInfo.availableUploadId = matchingUpload.id;
-            selectedUpdateInfo.availableUploadDate =
-                matchingUpload.updatedAt.isValid() ? matchingUpload.updatedAt : matchingUpload.createdAt;
-            selectedUpdateInfo.availableVersion = extractVersionFromFilename(matchingUpload.filename);
-            if (selectedUpdateInfo.availableVersion.isEmpty()) {
-                selectedUpdateInfo.availableVersion = QString("Updated: %1")
-                    .arg(selectedUpdateInfo.availableUploadDate.toString("yyyy-MM-dd"));
-            }
-
-            auto *modal = new ItchModUpdateModalContent(
-                mod, selectedUpdateInfo, m_modManager, m_itchClient, m_modalManager);
-            connect(modal, &ItchModUpdateModalContent::accepted, this, finalizeItchUpdate);
-            m_modalManager->showModal(modal);
+            startUpdate(matchingUpload);
         }
         // No exact filename match: always let the user confirm/select from the
         // candidates, even if there's only one, so we never silently swap them
@@ -1286,7 +1215,7 @@ void ModListWidget::onUpdateRequested(const QString &modId) {
             });
 
             connect(fileModal, &FileSelectionModalContent::accepted, this,
-                    [this, fileModal, mod, updateInfo, finalizeItchUpdate]() {
+                    [fileModal, updateInfo, startUpdate]() {
                 QStringList selectedIds = fileModal->getSelectedIds();
                 if (!selectedIds.isEmpty()) {
                     QString selectedUploadId = selectedIds.first();
@@ -1299,21 +1228,7 @@ void ModListWidget::onUpdateRequested(const QString &modId) {
                         }
                     }
 
-                    ItchUpdateInfo selectedUpdateInfo = updateInfo;
-                    selectedUpdateInfo.availableUploadId = selectedUpload.id;
-                    selectedUpdateInfo.availableUploadDate =
-                        selectedUpload.updatedAt.isValid() ? selectedUpload.updatedAt : selectedUpload.createdAt;
-                    selectedUpdateInfo.availableVersion = extractVersionFromFilename(selectedUpload.filename);
-                    if (selectedUpdateInfo.availableVersion.isEmpty()) {
-                        selectedUpdateInfo.availableVersion = QString("Updated: %1")
-                            .arg(selectedUpdateInfo.availableUploadDate.toString("yyyy-MM-dd"));
-                    }
-
-                    auto *downloadModal = new ItchModUpdateModalContent(
-                        mod, selectedUpdateInfo, m_modManager, m_itchClient, m_modalManager);
-                    connect(downloadModal, &ItchModUpdateModalContent::accepted,
-                            this, finalizeItchUpdate);
-                    m_modalManager->showModal(downloadModal);
+                    startUpdate(selectedUpload);
                 }
             });
 
@@ -1339,7 +1254,7 @@ void ModListWidget::onFilesDropped(const QStringList &filePaths) {
     }
 
     for (const QString &filePath : filePaths) {
-        if (filePath.endsWith(".pak", Qt::CaseInsensitive) || isArchiveFile(filePath)) {
+        if (filePath.endsWith(".pak", Qt::CaseInsensitive) || ArchiveExtractor::isArchiveFile(filePath)) {
             m_dropQueue.append(filePath);
         }
     }
@@ -1356,142 +1271,36 @@ void ModListWidget::processNextDropped() {
 
     m_dropBusy = true;
     const QString filePath = m_dropQueue.takeFirst();
-    const auto next = [this]() {
-        QTimer::singleShot(0, this, &ModListWidget::processNextDropped);
-    };
-
-    if (filePath.endsWith(".pak", Qt::CaseInsensitive)) {
-        handlePakFile(filePath, next);
-    } else {
-        handleArchiveFile(filePath, next);
-    }
-}
-
-void ModListWidget::handlePakFile(const QString &pakPath, std::function<void()> onDone) {
-    QFileInfo fileInfo(pakPath);
-    QString modName = fileInfo.completeBaseName();
+    const auto token = std::make_shared<CancelToken>();
 
     // Released with the completion handler, or when the widget goes away first.
-    const std::shared_ptr<void> busyCursor(nullptr, [](void *) {
-        if (QGuiApplication::instance()) {
-            QGuiApplication::restoreOverrideCursor();
-        }
-    });
-    QGuiApplication::setOverrideCursor(Qt::BusyCursor);
-
-    m_modManager->addModAsync(pakPath, {.name = modName}, this,
-                              [this, modName, busyCursor, onDone = std::move(onDone)](bool added) {
-        if (!added) {
-            MessageModal::warning(m_modalManager, "Error",
-                                "Failed to add mod: " + modName);
-        } else {
-            emit modAdded(modName);
-        }
-        onDone();
-    });
-}
-
-bool ModListWidget::isArchiveFile(const QString &filePath) const {
-    QString lower = filePath.toLower();
-    return lower.endsWith(".zip") ||
-           lower.endsWith(".rar") ||
-           lower.endsWith(".7z") ||
-           lower.endsWith(".tar.gz") ||
-           lower.endsWith(".tar.bz2") ||
-           lower.endsWith(".tar.xz");
-}
-
-void ModListWidget::addPaksSequentially(const QStringList &pakPaths, std::function<void()> onDone) {
-    if (pakPaths.isEmpty()) {
-        onDone();
-        return;
+    std::shared_ptr<void> busyCursor;
+    QPointer<ProgressModal> progress;
+    if (filePath.endsWith(".pak", Qt::CaseInsensitive)) {
+        QGuiApplication::setOverrideCursor(Qt::BusyCursor);
+        busyCursor = std::shared_ptr<void>(nullptr, [](void *) {
+            if (QGuiApplication::instance()) {
+                QGuiApplication::restoreOverrideCursor();
+            }
+        });
+    } else {
+        progress = new ProgressModal(tr("Unpacking %1...").arg(QFileInfo(filePath).fileName()),
+                                     tr("Cancel"), 0, 0);
+        connect(progress, &ProgressModal::canceled, this, [token]() { token->cancel(); });
+        m_modalManager->showModal(progress);
     }
-    handlePakFile(pakPaths.first(), [this, rest = pakPaths.mid(1), onDone = std::move(onDone)]() {
-        addPaksSequentially(rest, onDone);
-    });
-}
 
-void ModListWidget::handleArchiveFile(const QString &archivePath, std::function<void()> onDone) {
-    auto *progress = new ProgressModal(tr("Unpacking %1...").arg(QFileInfo(archivePath).fileName()),
-                                       tr("Cancel"), 0, 0);
-    m_modalManager->showModal(progress);
-
-    // Clicking Cancel already closes the modal, so it must not be closed a second time.
-    const auto userCancelled = std::make_shared<bool>(false);
-
-    const CancelTokenPtr token = ArchiveExtractor::extractPakFilesAsync(archivePath, this,
-        [this, archivePath, progress = QPointer<ProgressModal>(progress), userCancelled, onDone](const ArchiveExtractor::ExtractResult &result) {
-        if (progress && !*userCancelled) {
+    ModInstallHelper::installFromFile(m_modManager, m_modalManager, filePath, {}, false, this,
+        [this, token, progress, busyCursor](const QStringList &installed) {
+        // Clicking Cancel already closes the modal, so it must not be closed a second time.
+        if (progress && !token->isCancelled()) {
             progress->accept();
         }
-
-        if (result.cancelled) {
-            ArchiveExtractor::cleanupTempDir(result.tempDir);
-            onDone();
-            return;
+        for (const QString &name : installed) {
+            emit modAdded(name);
         }
-
-        if (!result.success) {
-            MessageModal::warning(m_modalManager, "Error", result.error);
-            onDone();
-            return;
-        }
-
-        if (result.pakFiles.isEmpty()) {
-            MessageModal::warning(m_modalManager, "Error",
-                                "No .pak files found in archive");
-            ArchiveExtractor::cleanupTempDir(result.tempDir);
-            onDone();
-            return;
-        }
-
-        if (result.pakFiles.size() == 1) {
-            addPaksSequentially(result.pakFiles, [result, onDone]() {
-                ArchiveExtractor::cleanupTempDir(result.tempDir);
-                onDone();
-            });
-            return;
-        }
-
-        QStringList fileNames;
-        for (const QString &path : result.pakFiles) {
-            fileNames.append(QFileInfo(path).fileName());
-        }
-
-        auto *fileModal = new FileSelectionModalContent(
-            fileNames, QFileInfo(archivePath).fileName(), true);
-
-        connect(fileModal, &FileSelectionModalContent::accepted,
-                this, [this, result, fileModal, onDone]() {
-            QStringList selectedPaks;
-            for (const QString &fileName : fileModal->getSelectedFiles()) {
-                for (const QString &path : result.pakFiles) {
-                    if (QFileInfo(path).fileName() == fileName) {
-                        selectedPaks.append(path);
-                        break;
-                    }
-                }
-            }
-
-            addPaksSequentially(selectedPaks, [result, onDone]() {
-                ArchiveExtractor::cleanupTempDir(result.tempDir);
-                onDone();
-            });
-        });
-
-        connect(fileModal, &FileSelectionModalContent::rejected,
-                this, [result, onDone]() {
-            ArchiveExtractor::cleanupTempDir(result.tempDir);
-            onDone();
-        });
-
-        m_modalManager->showModal(fileModal);
-    });
-
-    connect(progress, &ProgressModal::canceled, this, [token, userCancelled]() {
-        *userCancelled = true;
-        token->cancel();
-    });
+        QTimer::singleShot(0, this, &ModListWidget::processNextDropped);
+    }, token);
 }
 
 void ModListWidget::onConflictScanComplete(QMap<QString, ConflictInfo> conflicts) {
@@ -1529,86 +1338,56 @@ void ModListWidget::onConflictDetailsRequested(const QString &modId) {
     m_modalManager->showModal(modal);
 }
 
-void ModListWidget::startNexusRegistrationQueue(const QStringList &modIds) {
+void ModListWidget::showNextRegistration(QStringList modIds, const RegistrationModalFactory &createModal) {
+    while (!modIds.isEmpty()) {
+        const ModInfo mod = m_modManager->getMod(modIds.takeFirst());
+        if (mod.id.isEmpty()) {
+            continue;
+        }
+
+        BaseModalContent *modal = createModal(mod);
+        connect(modal, &BaseModalContent::finished, this, [this, modIds, createModal](int result) {
+            if (result != static_cast<int>(BaseModalContent::Result::Rejected)) {
+                showNextRegistration(modIds, createModal);
+            }
+        });
+        m_modalManager->showModal(modal);
+        return;
+    }
+}
+
+void ModListWidget::registerWithNexus(const QStringList &modIds) {
     if (!m_modalManager || !m_nexusClient || !m_nexusAuth || !m_modManager) {
         return;
     }
 
-    auto index = std::make_shared<int>(0);
-    auto showNext = std::make_shared<std::function<void()>>();
-    *showNext = [this, modIds, index, showNext]() {
-        while (*index < modIds.size()) {
-            QString modId = modIds[*index];
-            ModInfo mod = m_modManager->getMod(modId);
-            if (mod.id.isEmpty()) {
-                (*index)++;
-                continue;
-            }
-
-            auto *modal = new NexusRegistrationModalContent(
-                m_nexusClient, m_nexusAuth, m_modalManager, mod.id, mod.name);
-
-            connect(modal, &NexusRegistrationModalContent::accepted, this, [this, modal, modId]() {
-                applyNexusRegistration(modId, modal->getSelectedFiles(),
-                                       modal->getModId(), modal->getAuthor(),
-                                       modal->getDescription(), modal->getUrl());
-            });
-
-            connect(modal, &BaseModalContent::finished, this, [index, showNext](int result) {
-                if (result == static_cast<int>(BaseModalContent::Result::Rejected)) {
-                    return;
-                }
-                (*index)++;
-                (*showNext)();
-            });
-
-            m_modalManager->showModal(modal);
-            return;
-        }
-    };
-
-    (*showNext)();
+    showNextRegistration(modIds, [this](const ModInfo &mod) {
+        auto *modal = new NexusRegistrationModalContent(
+            m_nexusClient, m_nexusAuth, m_modalManager, mod.id, mod.name);
+        connect(modal, &NexusRegistrationModalContent::accepted, this, [this, modal, modId = mod.id]() {
+            applyNexusRegistration(modId, modal->getSelectedFiles(),
+                                   modal->getModId(), modal->getAuthor(),
+                                   modal->getDescription(), modal->getUrl());
+        });
+        return modal;
+    });
 }
 
-void ModListWidget::startItchRegistrationQueue(const QStringList &modIds) {
-    if (!m_modalManager || !m_itchClient || !m_itchAuth || !m_modManager) {
+void ModListWidget::registerWithItch(const QStringList &modIds) {
+    if (!m_modalManager || !m_itchClient || !m_modManager) {
         return;
     }
 
-    auto index = std::make_shared<int>(0);
-    auto showNext = std::make_shared<std::function<void()>>();
-    *showNext = [this, modIds, index, showNext]() {
-        while (*index < modIds.size()) {
-            QString modId = modIds[*index];
-            ModInfo mod = m_modManager->getMod(modId);
-            if (mod.id.isEmpty()) {
-                (*index)++;
-                continue;
-            }
-
-            auto *modal = new ItchRegistrationModalContent(
-                m_itchClient, m_itchAuth, m_modalManager, mod.id, mod.name);
-
-            connect(modal, &ItchRegistrationModalContent::accepted, this, [this, modal, modId]() {
-                applyItchRegistration(modId, modal->getSelectedUploads(),
-                                      modal->getGameId(), modal->getAuthor(),
-                                      modal->getUrl());
-            });
-
-            connect(modal, &BaseModalContent::finished, this, [index, showNext](int result) {
-                if (result == static_cast<int>(BaseModalContent::Result::Rejected)) {
-                    return;
-                }
-                (*index)++;
-                (*showNext)();
-            });
-
-            m_modalManager->showModal(modal);
-            return;
-        }
-    };
-
-    (*showNext)();
+    showNextRegistration(modIds, [this](const ModInfo &mod) {
+        auto *modal = new ItchRegistrationModalContent(
+            m_itchClient, m_modalManager, mod.id, mod.name);
+        connect(modal, &ItchRegistrationModalContent::accepted, this, [this, modal, modId = mod.id]() {
+            applyItchRegistration(modId, modal->getSelectedUploads(),
+                                  modal->getGameId(), modal->getAuthor(),
+                                  modal->getUrl());
+        });
+        return modal;
+    });
 }
 
 void ModListWidget::applyNexusRegistration(const QString &modId, const QList<NexusFileInfo> &files,
@@ -1655,6 +1434,7 @@ void ModListWidget::applyItchRegistration(const QString &modId, const QList<Itch
     mod.itchUrl = itchUrl;
 
     if (!uploads.isEmpty()) {
+        mod.uploadDate = uploads.first().createdAt;
         QString version = extractVersionFromFilename(uploads.first().filename);
         if (!version.isEmpty()) {
             mod.version = version;
@@ -1664,48 +1444,4 @@ void ModListWidget::applyItchRegistration(const QString &modId, const QList<Itch
     if (m_modManager->updateModMetadata(mod)) {
         refreshModList();
     }
-}
-
-void ModListWidget::onRegisterWithNexusRequested(const QString &modId) {
-    if (!m_modalManager || !m_nexusClient || !m_nexusAuth) {
-        return;
-    }
-
-    ModInfo mod = m_modManager->getMod(modId);
-    if (mod.id.isEmpty()) {
-        return;
-    }
-
-    auto *modal = new NexusRegistrationModalContent(
-        m_nexusClient, m_nexusAuth, m_modalManager, modId, mod.name);
-
-    connect(modal, &NexusRegistrationModalContent::accepted, this, [this, modal, modId]() {
-        applyNexusRegistration(modId, modal->getSelectedFiles(),
-                               modal->getModId(), modal->getAuthor(),
-                               modal->getDescription(), modal->getUrl());
-    });
-
-    m_modalManager->showModal(modal);
-}
-
-void ModListWidget::onRegisterWithItchRequested(const QString &modId) {
-    if (!m_modalManager || !m_itchClient || !m_itchAuth) {
-        return;
-    }
-
-    ModInfo mod = m_modManager->getMod(modId);
-    if (mod.id.isEmpty()) {
-        return;
-    }
-
-    auto *modal = new ItchRegistrationModalContent(
-        m_itchClient, m_itchAuth, m_modalManager, modId, mod.name);
-
-    connect(modal, &ItchRegistrationModalContent::accepted, this, [this, modal, modId]() {
-        applyItchRegistration(modId, modal->getSelectedUploads(),
-                              modal->getGameId(), modal->getAuthor(),
-                              modal->getUrl());
-    });
-
-    m_modalManager->showModal(modal);
 }

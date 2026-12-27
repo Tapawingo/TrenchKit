@@ -42,7 +42,8 @@ void ModRowWidget::setupUi(const ModInfo &mod) {
 
     m_nameLabel = new QLabel(mod.name, this);
     m_nameLabel->setObjectName("modNameLabel");
-    m_nameLabel->setToolTip(mod.name);
+    m_nameLabel->setTextFormat(Qt::PlainText);
+    m_nameLabel->setToolTip(Qt::convertFromPlainText(mod.name));
     m_nameLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
     topLayout->addWidget(m_enabledCheckBox);
@@ -52,6 +53,7 @@ void ModRowWidget::setupUi(const ModInfo &mod) {
 
     m_dateLabel = new QLabel(this);
     m_dateLabel->setObjectName("modDateLabel");
+    m_dateLabel->setTextFormat(Qt::PlainText);
     QString subtitle = tr("Installed: %1").arg(mod.installDate.toString("yyyy-MM-dd hh:mm"));
     const QString author = mod.author.trimmed();
     if (!author.isEmpty()) {
@@ -131,20 +133,6 @@ void ModRowWidget::setupUi(const ModInfo &mod) {
     });
 
     retranslateUi();
-}
-
-void ModRowWidget::updateModInfo(const ModInfo &mod) {
-    m_enabledCheckBox->setChecked(mod.enabled);
-    m_fullModName = mod.name;
-    m_nameLabel->setToolTip(mod.name);
-    m_nameLabel->setText(mod.name);
-    QString subtitle = tr("Installed: %1").arg(mod.installDate.toString("yyyy-MM-dd hh:mm"));
-    const QString author = mod.author.trimmed();
-    if (!author.isEmpty()) {
-        subtitle = tr("by %1 · Installed: %2").arg(author, mod.installDate.toString("yyyy-MM-dd hh:mm"));
-    }
-    m_dateLabel->setText(subtitle);
-    setNotice(mod.noticeText, mod.noticeIcon);
 }
 
 void ModRowWidget::setSelected(bool selected) {
@@ -281,11 +269,11 @@ void ModRowWidget::setConflictInfo(const ConflictInfo &info) {
         return;
     }
 
-    bool hasConflicts = info.hasConflicts();
+    const bool showButton = info.hasConflicts() || info.notChecked;
     bool wasVisible = m_conflictButton->isVisible();
-    m_conflictButton->setVisible(hasConflicts);
+    m_conflictButton->setVisible(showButton);
 
-    if (hasConflicts) {
+    if (showButton) {
         m_conflictTooltipText = formatConflictTooltip(info);
         if (m_conflictTooltip && m_conflictTooltip->isVisible()) {
             m_conflictTooltip->setText(m_conflictTooltipText);
@@ -309,7 +297,7 @@ void ModRowWidget::setConflictInfo(const ConflictInfo &info) {
         }
     }
 
-    if (wasVisible != hasConflicts) {
+    if (wasVisible != showButton) {
         QTimer::singleShot(0, this, &ModRowWidget::updateNameEliding);
     }
 }
@@ -319,7 +307,8 @@ void ModRowWidget::setNotice(const QString &text, const QString &iconType) {
         return;
     }
 
-    m_noticeText = text.trimmed();
+    // The tooltip shows HTML, and this text comes from the mod file.
+    m_noticeText = text.trimmed().isEmpty() ? QString() : Qt::convertFromPlainText(text.trimmed());
     if (m_noticeText.isEmpty()) {
         if (m_noticeTooltip) {
             m_noticeTooltip->hide();
@@ -351,28 +340,12 @@ void ModRowWidget::setNotice(const QString &text, const QString &iconType) {
     }
 }
 
-void ModRowWidget::clearConflictIndicator() {
-    bool wasVisible = false;
-    if (m_conflictButton) {
-        wasVisible = m_conflictButton->isVisible();
-        m_conflictButton->setVisible(false);
-    }
-    m_conflictTooltipText.clear();
-    m_nameLabel->setStyleSheet("");
-    if (m_conflictTooltip) {
-        m_conflictTooltip->hide();
-    }
-    if (wasVisible) {
-        QTimer::singleShot(0, this, &ModRowWidget::updateNameEliding);
-    }
-}
-
 void ModRowWidget::setDependencyStatus(const QString &text) {
     if (!m_dependencyButton) {
         return;
     }
 
-    m_dependencyText = text.trimmed();
+    m_dependencyText = text.trimmed().isEmpty() ? QString() : Qt::convertFromPlainText(text.trimmed());
     if (m_dependencyText.isEmpty()) {
         if (m_dependencyTooltip) {
             m_dependencyTooltip->hide();
@@ -417,6 +390,10 @@ QString ModRowWidget::noticeIconPath(const QString &iconType) const {
 }
 
 QString ModRowWidget::formatConflictTooltip(const ConflictInfo &info) const {
+    if (info.notChecked) {
+        return tr("Conflicts could not be checked: the file list of this mod cannot be read.");
+    }
+
     QString tooltip = QStringLiteral("<b><img src=\":/icon_conflict.png\" width=\"14\" height=\"14\"> ")
         + tr("File Conflicts (%1 files)").arg(info.fileConflictCount)
         + QStringLiteral("</b><br><br>");
@@ -439,7 +416,7 @@ QString ModRowWidget::formatConflictTooltip(const ConflictInfo &info) const {
             }
         }
 
-        tooltip += QString("• <span%1>%2</span>%3<br>").arg(color, modName, loadOrder);
+        tooltip += QString("• <span%1>%2</span>%3<br>").arg(color, modName.toHtmlEscaped(), loadOrder);
     }
 
     if (!info.conflictingFilePaths.isEmpty()) {
@@ -447,13 +424,14 @@ QString ModRowWidget::formatConflictTooltip(const ConflictInfo &info) const {
         int sampleCount = qMin(5, static_cast<int>(info.conflictingFilePaths.size()));
         for (int i = 0; i < sampleCount; ++i) {
             const QString &filePath = info.conflictingFilePaths[i];
+            const QString shownPath = filePath.toHtmlEscaped();
 
             if (info.overwrittenFilePaths.contains(filePath)) {
                 tooltip += QStringLiteral("• <span style='color: #f48771;'>")
-                    + tr("%1 (overwritten)").arg(filePath)
+                    + tr("%1 (overwritten)").arg(shownPath)
                     + QStringLiteral("</span><br>");
             } else {
-                tooltip += QString("• %1<br>").arg(filePath);
+                tooltip += QString("• %1<br>").arg(shownPath);
             }
         }
         if (static_cast<int>(info.conflictingFilePaths.size()) > 5) {

@@ -45,6 +45,8 @@ qt_add_executable(TrenchKit
   views/mod_manager/LaunchWidget.cpp
   views/mod_manager/ProfileManagerWidget.h
   views/mod_manager/ProfileManagerWidget.cpp
+  views/mod_manager/BusyJob.h
+  views/mod_manager/BusyJob.cpp
   views/mod_manager/ModInstallHelper.h
   views/mod_manager/ModInstallHelper.cpp
   views/mod_manager/BrowseModsWidget.h
@@ -71,10 +73,10 @@ qt_add_executable(TrenchKit
   core/api/NexusModsClient.cpp
   core/api/NexusModsAuth.h
   core/api/NexusModsAuth.cpp
+  core/api/FileDownload.h
+  core/api/FileDownload.cpp
   core/api/ItchClient.h
   core/api/ItchClient.cpp
-  core/api/ItchAuth.h
-  core/api/ItchAuth.cpp
 
   core/models/ModInfo.h
   core/models/ModInfo.cpp
@@ -141,6 +143,8 @@ qt_add_executable(TrenchKit
   modals/mod_manager/ModUpdateModalContent.cpp
   modals/mod_manager/ItchModUpdateModalContent.h
   modals/mod_manager/ItchModUpdateModalContent.cpp
+  modals/mod_manager/NexusFileList.h
+  modals/mod_manager/ItchUploadList.h
   modals/mod_manager/NexusDownloadModalContent.h
   modals/mod_manager/NexusDownloadModalContent.cpp
   modals/mod_manager/ItchDownloadModalContent.h
@@ -181,7 +185,6 @@ target_link_libraries(TrenchKit
     Qt6::Concurrent
     Qt6::WebSockets
     Qt6::WebEngineWidgets
-    zip::zip
     LibArchive::LibArchive
 )
 
@@ -196,13 +199,11 @@ qt_add_translations(TrenchKit TS_FILES ${_TS_FILES})
 
 # Generate translation template for community translators
 # Run: cmake --build build/debug --target update_translation_template
-set(_LUPDATE_EN "${CMAKE_BINARY_DIR}/.lupdate/TrenchKit_en.ts")
 set(_TEMPLATE_OUT "${CMAKE_CURRENT_SOURCE_DIR}/locales/TrenchKit_template.ts")
 add_custom_target(update_translation_template
-  DEPENDS update_translations
-  COMMAND ${CMAKE_COMMAND} -E copy "${_LUPDATE_EN}" "${_TEMPLATE_OUT}"
-  COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/locales/strip_template.cmake"
-  COMMENT "Generating translation template from lupdate output"
+  COMMAND Qt6::lupdate -locations none -no-obsolete -source-language en -target-language en
+    "${CMAKE_CURRENT_SOURCE_DIR}" -I "${CMAKE_CURRENT_SOURCE_DIR}" -ts "${_TEMPLATE_OUT}"
+  COMMENT "Generating translation template"
 )
 
 # Post-build: Copy platform-specific TLS backend

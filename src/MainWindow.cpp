@@ -10,6 +10,8 @@
 #include "views/settings/SettingsWidget.h"
 #include "views/mod_manager/BrowseModsWidget.h"
 #include "core/utils/FoxholeDetector.h"
+#include "core/utils/UpdateCleanup.h"
+#include "views/mod_manager/BusyJob.h"
 #include "core/utils/UpdateArchiveExtractor.h"
 #include "core/managers/ModManager.h"
 #include "core/managers/ProfileManager.h"
@@ -66,7 +68,6 @@ MainWindow::MainWindow(QWidget *parent)
     , m_nexusClient(new NexusModsClient(this))
     , m_nexusAuth(new NexusModsAuth(this))
     , m_itchClient(new ItchClient(this))
-    , m_itchAuth(new ItchAuth(this))
     , m_modUpdateService(new ModUpdateService(m_modManager, m_nexusClient, this))
     , m_itchUpdateService(new ItchModUpdateService(m_modManager, m_itchClient, this))
     , m_modalManager(new ModalManager(this))
@@ -108,6 +109,10 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(m_updater, &UpdaterService::updateAvailable,
             this, &MainWindow::onUpdateAvailable);
+    connect(m_updater, &UpdaterService::sourceChanged, this, [this]() {
+        m_updateAvailable = false;
+        ui->titleBar->setUpdateVisible(false);
+    });
     connect(m_updater, &UpdaterService::upToDate,
             this, &MainWindow::onUpdateUpToDate);
     connect(m_updater, &UpdaterService::downloadProgress,
@@ -139,8 +144,6 @@ MainWindow::MainWindow(QWidget *parent)
             &QFutureWatcher<QList<ModManager::VerificationIssue>>::finished,
             this, &MainWindow::onVerificationComplete);
 
-    m_syncWatcher = new QFutureWatcher<void>(this);
-
     setMinimumSize(800, 560);
     resize(1000, 700);
 #ifndef Q_OS_WIN
@@ -155,7 +158,13 @@ MainWindow::MainWindow(QWidget *parent)
 }
 
 MainWindow::~MainWindow() {
-    saveSettings();
+    // Background jobs use the managers, which are destroyed right after this.
+    if (m_stageToken) {
+        m_stageToken->cancel();
+    }
+    for (auto *watcher : findChildren<QFutureWatcherBase *>(Qt::FindDirectChildrenOnly)) {
+        watcher->waitForFinished();
+    }
     delete ui;
 }
 
@@ -312,6 +321,10 @@ void MainWindow::setupInstallPath() {
     ui->leftBox->addWidget(m_installPathWidget);
     connect(m_installPathWidget, &InstallPathWidget::validPathSelected,
             this, &MainWindow::onInstallPathChanged);
+    connect(m_installPathWidget, &InstallPathWidget::gameNotFound, this, [this]() {
+        m_installPathReady = true; // There is no folder to scan, so nothing has to wait for it.
+        trySyncEnabledMods();
+    });
 }
 
 void MainWindow::setupProfileManager() {
@@ -340,7 +353,7 @@ void MainWindow::setupModList() {
     m_modListWidget->setModManager(m_modManager);
     m_modListWidget->setModalManager(m_modalManager);
     m_modListWidget->setNexusServices(m_nexusClient, m_nexusAuth);
-    m_modListWidget->setItchServices(m_itchClient, m_itchAuth);
+    m_modListWidget->setItchClient(m_itchClient);
     m_modListWidget->setUpdateService(m_modUpdateService);
     m_modListWidget->setItchUpdateService(m_itchUpdateService);
 
@@ -399,9 +412,6 @@ void MainWindow::setupRightPanel() {
     connect(m_rightPanelWidget->findChild<BackupWidget*>(), &BackupWidget::backupRestored,
             this, [this, log](const QString &backupName) {
         log->addLogEntry(tr("Backup Restored: %1").arg(backupName), ActivityLogWidget::LogLevel::Success);
-        if (m_modManager && m_modManager->loadMods()) {
-            m_modManager->syncEnabledModsWithPaks();
-        }
         if (m_modListWidget) {
             m_modListWidget->refreshModList();
             m_modListWidget->rescanConflicts();
@@ -432,7 +442,7 @@ void MainWindow::setupSettingsOverlay() {
     }
     m_settingsWidget = new SettingsWidget(m_settingsPage, m_updater);
     m_settingsWidget->setNexusServices(m_nexusClient, m_nexusAuth);
-    m_settingsWidget->setItchServices(m_itchClient, m_itchAuth);
+    m_settingsWidget->setItchClient(m_itchClient);
     m_settingsWidget->setModalManager(m_modalManager);
     overlayLayout->addWidget(m_settingsWidget);
 
@@ -518,14 +528,14 @@ void MainWindow::loadSettings() {
     }
 }
 
-void MainWindow::saveSettings() {
-    QSettings settings("TrenchKit", "FoxholeModManager");
-    settings.setValue("foxholeInstallPath", m_installPathWidget->installPath());
-}
-
 void MainWindow::onInstallPathChanged(const QString &path) {
     QSettings settings("TrenchKit", "FoxholeModManager");
     settings.setValue("foxholeInstallPath", path);
+
+    if (m_unregisteredModsWatcher->isRunning()) {
+        m_nextInstallPath = path; // Taken over when the running scan is done.
+        return;
+    }
 
     m_modManager->setInstallPath(path);
     m_installPathReady = false;
@@ -534,7 +544,9 @@ void MainWindow::onInstallPathChanged(const QString &path) {
     log->addLogEntry(tr("Install Path Updated"), ActivityLogWidget::LogLevel::Info);
 
     m_modListWidget->setLoadingState(true, tr("Detecting mods"));
-    QFuture<void> detectionFuture = QtConcurrent::run([this]() {
+    // The scan saves the list, so it has to wait until the stored one has been read.
+    QFuture<void> detectionFuture = QtConcurrent::run([this, loading = m_modLoadWatcher->future()]() mutable {
+        loading.waitForFinished();
         m_modManager->detectUnregisteredMods();
     });
     m_unregisteredModsWatcher->setFuture(detectionFuture);
@@ -557,14 +569,6 @@ void MainWindow::onModsLoadComplete() {
         if (m_itchUpdateService) {
             QTimer::singleShot(0, this, [this]() {
                 m_itchUpdateService->checkAllModsForUpdates();
-            });
-        }
-
-        if (!m_pendingProfileImportPath.isEmpty() && m_profileManagerWidget) {
-            const QString importPath = m_pendingProfileImportPath;
-            m_pendingProfileImportPath.clear();
-            QTimer::singleShot(0, this, [this, importPath]() {
-                m_profileManagerWidget->importProfileFromPath(importPath);
             });
         }
     }
@@ -615,17 +619,38 @@ QString MainWindow::findProfileImportPath() const {
 
 void MainWindow::trySyncEnabledMods() {
     if (!m_modManager || !m_modsLoaded || !m_installPathReady) return;
-    if (m_syncWatcher->isRunning()) return;
     const QString paksPath = m_modManager->getPaksPath();
-    if (paksPath.isEmpty() || !QDir(paksPath).exists()) return;
+    if (paksPath.isEmpty() || !QDir(paksPath).exists()) {
+        startPendingImport();
+        return;
+    }
 
-    QPointer<ModManager> mgr(m_modManager);
-    m_syncWatcher->setFuture(QtConcurrent::run([mgr]() {
-        if (mgr) mgr->syncEnabledModsWithPaks();
-    }));
+    auto *launch = m_rightPanelWidget->findChild<LaunchWidget *>();
+    if (!m_modManager->enabledPaksMissing()) {
+        m_modManager->syncEnabledModsWithPaks(); // Only renames files.
+        launch->resumePendingRestore();
+        startPendingImport();
+        return;
+    }
+    // Copies whole paks. Behind a dialog, so no mod is switched and no game started with half of them in place.
+    runBusyJob(this, m_modalManager, tr("Copying mods to the game folder..."),
+        [manager = m_modManager]() { manager->syncEnabledModsWithPaks(); },
+        [this, launch]() {
+            launch->resumePendingRestore();
+            startPendingImport();
+        });
+}
+
+void MainWindow::startPendingImport() {
+    // The scan and the sync change the mod list too, so a profile opened by double-click waits for both.
+    m_profileManagerWidget->importProfileFromPath(std::exchange(m_pendingProfileImportPath, QString()));
 }
 
 void MainWindow::onUnregisteredModsDetectionComplete() {
+    if (!m_nextInstallPath.isEmpty()) {
+        onInstallPathChanged(std::exchange(m_nextInstallPath, QString()));
+        return;
+    }
     m_modListWidget->setLoadingState(false);
     m_installPathReady = true;
     trySyncEnabledMods();
@@ -640,8 +665,6 @@ void MainWindow::onBrowseModsClicked() {
 }
 
 void MainWindow::onSettingsApplied(bool autoCheck) {
-    m_updateAvailable = false;
-    ui->titleBar->setUpdateVisible(false);
     hideSettingsOverlay();
     if (autoCheck && m_updater) {
         m_updater->checkForUpdates();
@@ -701,14 +724,6 @@ void MainWindow::onUpdateDownloadProgress(qint64 received, qint64 total) {
             tr("Downloading update (%1 / %2 MB)")
                 .arg(receivedMb, 0, 'f', 1)
                 .arg(totalMb, 0, 'f', 1));
-        if (!m_updateInstallStarted && received >= total && !m_pendingUpdatePath.isEmpty()) {
-            QMetaObject::invokeMethod(this, [this]() {
-                if (!m_pendingUpdatePath.isEmpty()) {
-                    onUpdateDownloadFinished(m_pendingUpdatePath);
-                }
-            }, Qt::QueuedConnection);
-            return;
-        }
     } else {
         m_updateDialog->setRange(0, 0);
         m_updateDialog->setLabelText(tr("Downloading update..."));
@@ -744,10 +759,16 @@ void MainWindow::onUpdateDownloadFinished(const QString &savePath) {
     }
 #endif
 
-    stageUpdate(savePath, version, updatesDir);
+    const QString stagingDir = QDir(updatesDir).filePath(QString("staging/%1").arg(version));
+    UpdateCleanup::remember(savePath, stagingDir);
+    stageUpdate(savePath, stagingDir, updatesDir);
 }
 
 void MainWindow::beginUpdateDownload() {
+    if (m_updateInstallStarted) {
+        return; // A second run would clear the folder the first one is unpacking into.
+    }
+
     const QString assetName = selectUpdateAssetName();
     if (assetName.isEmpty()) {
         MessageModal::warning(m_modalManager, tr("Update Error"), tr("No compatible update asset was found."));
@@ -773,24 +794,12 @@ void MainWindow::beginUpdateDownload() {
         : defaultUpdatesDir();
     const QString savePath = QDir(updatesDir).filePath(chosen.name);
 
-    QFileInfo existing(savePath);
-    m_updateInstallStarted = false;
-    m_pendingUpdatePath = savePath;
-    m_pendingUpdateSize = chosen.sizeBytes;
-    if (existing.exists() && chosen.sizeBytes > 0 && existing.size() == chosen.sizeBytes) {
-        onUpdateDownloadFinished(savePath);
-        return;
-    }
-
     showUpdateDialog();
     m_updater->downloadAsset(chosen, savePath);
 }
 
 void MainWindow::showUpdateDialog() {
-    if (m_updateDialog) {
-        m_updateDialog->close();
-        m_updateDialog->deleteLater();
-    }
+    closeUpdateDialog();
     m_updateDialog = new QProgressDialog(tr("Downloading update..."), tr("Cancel"), 0, 100, this);
     m_updateDialog->setWindowTitle(tr("Update Download"));
     m_updateDialog->setWindowModality(Qt::ApplicationModal);
@@ -810,9 +819,11 @@ void MainWindow::showUpdateDialog() {
 
 void MainWindow::closeUpdateDialog() {
     if (!m_updateDialog) return;
-    m_updateDialog->close();
-    m_updateDialog->deleteLater();
+    QProgressDialog *dialog = m_updateDialog;
     m_updateDialog = nullptr;
+    dialog->disconnect(this); // close() emits canceled(), which would cancel the update and end up here again.
+    dialog->close();
+    dialog->deleteLater();
 }
 
 QString MainWindow::selectUpdateAssetName() const {
@@ -840,10 +851,8 @@ QString MainWindow::selectUpdateAssetName() const {
 }
 
 void MainWindow::stageUpdate(const QString &archivePath,
-                             const QString &version,
+                             const QString &stagingDir,
                              const QString &updatesDir) {
-    const QString stagingDir = QDir(updatesDir).filePath(QString("staging/%1").arg(version));
-
     const CancelTokenPtr token = std::make_shared<CancelToken>();
     m_stageToken = token;
 
@@ -884,122 +893,74 @@ void MainWindow::stageUpdate(const QString &archivePath,
         QString extractError;
         if (!UpdateArchiveExtractor::extractArchive(archivePath, stagingDir, &extractError, token.get())) {
             dir.removeRecursively();
+            if (!token->isCancelled()) {
+                QFile::remove(archivePath); // A damaged archive would be reused on every later try.
+            }
             return tr("Failed to extract update: %1").arg(extractError);
         }
         return QString();
     }));
 }
 
-void MainWindow::launchUpdater(const QString &stagingDir, const QString &updatesDir) {
-#ifdef Q_OS_LINUX
-    const QString appImagePath = qEnvironmentVariable("APPIMAGE");
-    if (!appImagePath.isEmpty()) {
-        // AppImage mode: copy the updater out of the AppImage mount before quitting,
-        // because the mount point disappears once the process exits.
-        const QString appDir = qEnvironmentVariable("APPDIR");
-        const QString updaterSrc = QDir(appDir).filePath("usr/bin/TrenchKitUpdater");
-        const QString tmpUpdater = QDir::tempPath() + QStringLiteral("/TrenchKitUpdater_update");
-        QFile::remove(tmpUpdater);
-        if (!QFile::copy(updaterSrc, tmpUpdater)) {
-            MessageModal::warning(m_modalManager, tr("Update Error"),
-                                  tr("Failed to stage updater helper."));
-            return;
-        }
-        QFile::setPermissions(tmpUpdater,
-            QFileDevice::ExeOwner | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-
-        QStringList args;
-        args << "--install"
-             << "--appimage-path" << appImagePath
-             << "--new-file"      << stagingDir   // stagingDir holds new AppImage path in this mode
-             << "--updates-dir"   << updatesDir
-             << "--pid"           << QString::number(QCoreApplication::applicationPid());
-
-        qInfo() << "Updater: launching AppImage helper" << tmpUpdater;
-        qint64 pid = 0;
-        if (!QProcess::startDetached(tmpUpdater, args, QDir::tempPath(), &pid)) {
-            MessageModal::warning(m_modalManager, tr("Update Error"),
-                                  tr("Failed to launch updater helper."));
-            return;
-        }
+void MainWindow::launchUpdater(const QString &newVersionPath, const QString &updatesDir) {
+    const QString error = startUpdateHelper(newVersionPath, updatesDir);
+    if (error.isEmpty()) {
         QCoreApplication::quit();
         return;
     }
-#endif
+    m_updateInstallStarted = false;
+    closeUpdateDialog();
+    MessageModal::warning(m_modalManager, tr("Update Error"), error);
+}
 
-#ifdef Q_OS_LINUX
-    // Portable zip mode: binary lives at <root>/usr/bin/TrenchKit.
-    // Detected by trenchkit.sh existing at the zip root (two levels up from usr/bin/).
-    {
-        const QString binDir  = QCoreApplication::applicationDirPath();
-        const QString zipRoot = QDir(binDir + "/../..").canonicalPath();
-        if (QFile::exists(zipRoot + "/trenchkit.sh")) {
-            // Stage updater to /tmp under a different name so that:
-            //   (a) it survives removeOldAppFiles deleting usr/ from the zip root, and
-            //   (b) helperName becomes "TrenchKitUpdater_update" so copyRecursive does
-            //       NOT skip the new TrenchKitUpdater from the staged zip.
-            const QString tmpUpdater =
-                QDir::tempPath() + QStringLiteral("/TrenchKitUpdater_update");
-            QFile::remove(tmpUpdater);
-            if (!QFile::copy(QDir(binDir).filePath("TrenchKitUpdater"), tmpUpdater)) {
-                MessageModal::warning(m_modalManager, tr("Update Error"),
-                                      tr("Failed to stage updater helper."));
-                return;
-            }
-            QFile::setPermissions(tmpUpdater,
-                QFileDevice::ExeOwner | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+QString MainWindow::startUpdateHelper(const QString &newVersionPath, const QString &updatesDir) {
+    QString helperDir = QCoreApplication::applicationDirPath();
+    QString workingDir = QDir::tempPath();
+    QStringList args{QStringLiteral("--install")};
 
-            QStringList args;
-            args << "--install"
-                 << "--app-dir"    << zipRoot
-                 << "--new-dir"    << stagingDir
-                 << "--updates-dir" << updatesDir
-                 << "--exe-name"   << QStringLiteral("usr/bin/TrenchKit")
-                 << "--pid"        << QString::number(QCoreApplication::applicationPid());
-
-            qInfo() << "Updater: launching zip helper" << tmpUpdater;
-            qint64 pid = 0;
-            if (!QProcess::startDetached(tmpUpdater, args, QDir::tempPath(), &pid)) {
-                MessageModal::warning(m_modalManager, tr("Update Error"),
-                                      tr("Failed to launch updater helper."));
-                return;
-            }
-            QCoreApplication::quit();
-            return;
-        }
-    }
-#endif
-
-    const QString appDir = QCoreApplication::applicationDirPath();
-    const QString exeName = QFileInfo(QCoreApplication::applicationFilePath()).fileName();
-
-#if defined(Q_OS_WIN)
-    const QString updaterExe = QDir(appDir).filePath("TrenchKitUpdater.exe");
+#ifdef Q_OS_WIN
+    const QString suffix = QStringLiteral(".exe");
 #else
-    const QString updaterExe = QDir(appDir).filePath("TrenchKitUpdater");
+    const QString suffix;
 #endif
 
-    if (!QFileInfo::exists(updaterExe)) {
-        MessageModal::warning(m_modalManager, tr("Update Error"), tr("Updater helper was not found."));
-        return;
+    const QString appImagePath = qEnvironmentVariable("APPIMAGE");
+    // Portable Linux zip: the binary lives at <root>/usr/bin/TrenchKit, next to trenchkit.sh at the root.
+    const QString zipRoot = QDir(helperDir + "/../..").canonicalPath();
+    if (!appImagePath.isEmpty()) {
+        helperDir = QDir(qEnvironmentVariable("APPDIR")).filePath("usr/bin");
+        args << "--appimage-path" << appImagePath << "--new-file" << newVersionPath;
+    } else if (QFile::exists(zipRoot + "/trenchkit.sh")) {
+        args << "--app-dir" << zipRoot << "--new-dir" << newVersionPath
+             << "--exe-name" << QStringLiteral("usr/bin/TrenchKit");
+    } else {
+        workingDir = helperDir;
+        args << "--app-dir" << helperDir << "--new-dir" << newVersionPath
+             << "--exe-name" << QFileInfo(QCoreApplication::applicationFilePath()).fileName();
     }
+    args << "--updates-dir" << updatesDir
+         << "--pid" << QString::number(QCoreApplication::applicationPid());
 
-    QStringList args;
-    args << "--install"
-         << "--app-dir"    << appDir
-         << "--new-dir"    << stagingDir
-         << "--updates-dir" << updatesDir
-         << "--exe-name"   << exeName
-         << "--pid"        << QString::number(QCoreApplication::applicationPid());
-
-    qInfo() << "Updater: launching helper" << updaterExe;
-    qint64 pid = 0;
-    const bool started = QProcess::startDetached(updaterExe, args, appDir, &pid);
-    if (!started) {
-        MessageModal::warning(m_modalManager, tr("Update Error"), tr("Failed to launch updater helper."));
-        return;
+    // Run a copy: the original sits in a mount or folder that goes away or is replaced. It needs another name
+    // because helpers up to 1.4.0 skip files with their own name, which would keep the old helper.
+    const QString original = QDir(helperDir).filePath("TrenchKitUpdater" + suffix);
+    const QString helper = QDir::tempPath() + "/TrenchKitUpdater_update" + suffix;
+    if (!QFileInfo::exists(original)) {
+        return tr("Updater helper was not found.");
     }
-    QCoreApplication::quit();
+    QFile::remove(helper);
+    if (!QFile::copy(original, helper)) {
+        return tr("Failed to stage updater helper.");
+    }
+#ifndef Q_OS_WIN
+    QFile::setPermissions(helper, QFileDevice::ExeOwner | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
+
+    qInfo() << "Updater: launching helper" << helper;
+    if (!QProcess::startDetached(helper, args, workingDir)) {
+        return tr("Failed to launch updater helper.");
+    }
+    return QString();
 }
 
 void MainWindow::showSettingsOverlay() {

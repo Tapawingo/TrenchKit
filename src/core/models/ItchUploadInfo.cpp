@@ -1,4 +1,5 @@
 #include "ItchUploadInfo.h"
+#include <QRegularExpression>
 
 ItchUploadInfo ItchUploadInfo::fromJson(const QJsonObject &json) {
     ItchUploadInfo info;
@@ -10,7 +11,9 @@ ItchUploadInfo ItchUploadInfo::fromJson(const QJsonObject &json) {
 
     // Filename
     if (json.contains("filename")) {
-        info.filename = json["filename"].toString();
+        // Used as a file name on this computer; the site also allows "a/b.pak" or "Map: x.pak".
+        static const QRegularExpression notAllowed(QStringLiteral(R"([<>:"/\\|?*\x00-\x1f])"));
+        info.filename = json["filename"].toString().replace(notAllowed, QStringLiteral("_"));
     }
 
     // Display name (optional)
@@ -27,12 +30,6 @@ ItchUploadInfo ItchUploadInfo::fromJson(const QJsonObject &json) {
     if (json.contains("created_at")) {
         QString createdStr = json["created_at"].toString();
         info.createdAt = QDateTime::fromString(createdStr, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-    }
-
-    // Updated timestamp
-    if (json.contains("updated_at")) {
-        QString updatedStr = json["updated_at"].toString();
-        info.updatedAt = QDateTime::fromString(updatedStr, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     }
 
     return info;

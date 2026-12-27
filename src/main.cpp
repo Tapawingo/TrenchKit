@@ -3,6 +3,10 @@
 #include "core/utils/UpdateCleanup.h"
 #include "core/utils/Logger.h"
 #include "core/utils/TranslationManager.h"
+#include <QDir>
+#include <QLockFile>
+#include <QMessageBox>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QCoreApplication>
 #include <QThreadPool>
@@ -24,8 +28,8 @@ int main(int argc, char *argv[]) {
 
 static int run(int argc, char *argv[]) {
 #ifdef _WIN32
-    // Create named mutex to signal app is running (used by updater to wait for exit)
-    HANDLE hMutex = CreateMutexW(nullptr, FALSE, L"Global\\TrenchKitRunning");
+    // Owned and never closed, so the updater waits until this process has really ended.
+    CreateMutexW(nullptr, TRUE, L"Global\\TrenchKitRunning");
 #endif
 
     // Required by Qt WebEngine (the in-app Nexus Mods browser) before QApplication exists.
@@ -35,6 +39,19 @@ static int run(int argc, char *argv[]) {
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("TrenchKit"));
     QCoreApplication::setApplicationName(QStringLiteral("TrenchKit"));
+
+    // Two running copies would overwrite each other's mod list.
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dataDir);
+    QLockFile instanceLock(dataDir + "/trenchkit.lock");
+    instanceLock.setStaleLockTime(0); // Only a lock whose process is gone counts as stale.
+    const bool smokeTest = app.arguments().contains("--smoke-test");
+    if (!smokeTest && !instanceLock.tryLock(1000) && instanceLock.error() == QLockFile::LockFailedError) {
+        TranslationManager::instance().initialize();
+        QMessageBox::information(nullptr, QStringLiteral("TrenchKit"),
+            QCoreApplication::translate("main", "TrenchKit is already running. Close it first, then try again."));
+        return 0;
+    }
 
     Logger::instance().initialize();
     qInstallMessageHandler(Logger::messageHandler);
@@ -55,17 +72,11 @@ static int run(int argc, char *argv[]) {
         QThreadPool::globalInstance()->start([]() { UpdateCleanup::run(); });
     });
 
-    if (app.arguments().contains("--smoke-test")) {
+    if (smokeTest) {
         QTimer::singleShot(200, &app, &QCoreApplication::quit);
     }
 
     int result = app.exec();
-
-#ifdef _WIN32
-    if (hMutex) {
-        CloseHandle(hMutex);
-    }
-#endif
 
     Logger::instance().shutdown();
     return result;

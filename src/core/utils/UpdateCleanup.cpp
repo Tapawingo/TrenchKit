@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfoList>
 #include <QSaveFile>
+#include <QSettings>
 #include <QDebug>
 #include <QStandardPaths>
 #include <algorithm>
@@ -78,26 +79,32 @@ static void writeMarkerVersion(const QString &markerPath, const QString &version
     marker.commit();
 }
 
+static const QString kLeftoversKey = QStringLiteral("updater/leftovers");
+
+void UpdateCleanup::remember(const QString &archivePath, const QString &stagingDir) {
+    QSettings settings("TrenchKit", "FoxholeModManager");
+    settings.setValue(kLeftoversKey, QStringList{currentVersionString(), archivePath, stagingDir});
+}
+
+bool UpdateCleanup::removeLeftovers(const QStringList &leftovers) {
+    if (leftovers.size() != 3 || leftovers[0] == currentVersionString()) {
+        return false; // Nothing to do, or the update was not installed and may be tried again.
+    }
+    QFile::remove(leftovers[1]);
+    QDir stagingDir(leftovers[2]);
+    stagingDir.removeRecursively();
+    QDir().rmdir(QFileInfo(leftovers[2]).path()); // Only works if it is empty.
+    return !QFile::exists(leftovers[1]) && !stagingDir.exists();
+}
+
 void UpdateCleanup::run() {
+    QSettings settings("TrenchKit", "FoxholeModManager");
+    if (removeLeftovers(settings.value(kLeftoversKey).toStringList())) {
+        settings.remove(kLeftoversKey);
+    }
+
     const QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    const QString updatesDirPath = QDir(base).filePath("updates");
-    QDir updatesDir(updatesDirPath);
-    if (!updatesDir.exists()) {
-        updatesDir.mkpath(".");
-    }
-
-    const QString markerPath = updatesDir.filePath("last_installed_version.txt");
-    const QString previousVersion = readMarkerVersion(markerPath);
-    const QString currentVersion = currentVersionString();
-    const bool versionChanged = !previousVersion.isEmpty() && previousVersion != currentVersion;
-
-    if (versionChanged) {
-        qInfo() << "Update cleanup: installed version" << currentVersion;
-        cleanupArchives(updatesDir);
-    }
-
-    cleanupStagingDirectories(updatesDir);
-    writeMarkerVersion(markerPath, currentVersion);
+    run(base);
 }
 
 void UpdateCleanup::run(const QString &appDir) {

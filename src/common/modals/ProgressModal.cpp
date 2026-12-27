@@ -37,6 +37,7 @@ void ProgressModal::setupUi(const QString &labelText, const QString &cancelButto
         footerLayout()->addWidget(m_cancelButton);
     } else {
         m_cancelButton = nullptr;
+        setDismissible(false); // The work cannot be stopped, so hiding it would only mislead.
     }
 }
 
@@ -50,10 +51,4 @@ void ProgressModal::setValue(int value) {
 
 void ProgressModal::setLabelText(const QString &text) {
     m_label->setText(text);
-}
-
-void ProgressModal::setCancelButtonEnabled(bool enabled) {
-    if (m_cancelButton) {
-        m_cancelButton->setEnabled(enabled);
-    }
 }

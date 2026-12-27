@@ -5,7 +5,9 @@
 #ifndef MODINSTALLHELPER_H
 #define MODINSTALLHELPER_H
 
+#include "core/utils/CancelToken.h"
 #include <QString>
+#include <QStringList>
 #include <QDateTime>
 #include <functional>
 
@@ -14,12 +16,13 @@ class ModalManager;
 class QObject;
 
 /// @brief Turns one downloaded file into an installed mod via @c ModManager::addModAsync().
-/// Mirrors @c AddModModalContent's archive-extraction/multi-pak-selection pattern for a single file.
+/// Used by every way of adding a mod: the Add Mod dialog, drag and drop, and the in-app browser.
 class ModInstallHelper {
 public:
     /// Optional metadata to attach to the new mod; all fields are optional.
     struct Metadata {
-        QString customModName;
+        QString customModName; ///< Name shown in the list; empty derives it from the file name.
+        QString fileName;      ///< Name in storage; empty keeps the name of the pak.
         QString nexusModId;
         QString nexusFileId;
         QString nexusUrl;
@@ -28,27 +31,26 @@ public:
         QString version;
         QString itchGameId;
         QString itchUrl;
-        QString itchUploadId;
         QDateTime uploadDate;
     };
 
-    /// @brief Installs @p filePath (a .pak or archive) as a new mod; @p onDone(anyInstalled) runs
-    /// once finished, only while @p context is alive. @p deleteFileWhenDone removes @p filePath after.
+    /// @brief Installs @p filePath (a .pak or archive) as a new mod; @p onDone receives the
+    /// names of the installed mods once finished, only while @p context is alive.
+    /// @p deleteFileWhenDone removes @p filePath after. Cancelling @p token stops unpacking and copying.
     static void installFromFile(ModManager *modManager, ModalManager *modalManager,
                                 const QString &filePath, const Metadata &meta,
                                 bool deleteFileWhenDone, QObject *context,
-                                std::function<void(bool)> onDone);
+                                std::function<void(const QStringList &)> onDone,
+                                CancelTokenPtr token = {});
 
 private:
     ModInstallHelper() = delete;
 
     static void installPaksSequentially(ModManager *modManager, ModalManager *modalManager,
                                         const QStringList &pakPaths, const Metadata &meta,
-                                        QObject *context, bool anyInstalledSoFar,
-                                        const std::function<void(bool)> &onDone);
-    static void installOnePak(ModManager *modManager, ModalManager *modalManager,
-                              const QString &pakPath, const Metadata &meta,
-                              QObject *context, const std::function<void(bool)> &onDone);
+                                        QObject *context, const CancelTokenPtr &token,
+                                        const QStringList &installedSoFar,
+                                        const std::function<void(const QStringList &)> &onDone);
 };
 
 #endif // MODINSTALLHELPER_H

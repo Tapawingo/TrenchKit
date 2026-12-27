@@ -9,7 +9,6 @@
 #include <QHBoxLayout>
 #include <QFileDialog>
 #include <QDir>
-#include <QFile>
 #include <QTimer>
 #include <QtConcurrent>
 #include <QStyle>
@@ -96,25 +95,14 @@ void InstallPathWidget::retranslateUi() {
 
 void InstallPathWidget::setupConnections() {
     connect(m_browseButton, &QPushButton::clicked, this, &InstallPathWidget::onBrowseClicked);
-    connect(m_pathLineEdit, &QLineEdit::textChanged, this, &InstallPathWidget::onPathEdited);
+    connect(m_pathLineEdit, &QLineEdit::editingFinished, this, &InstallPathWidget::onPathEdited);
     connect(m_detectionWatcher, &QFutureWatcher<QString>::finished, this, &InstallPathWidget::onDetectionComplete);
     connect(m_loadingTimer, &QTimer::timeout, this, &InstallPathWidget::updateLoadingAnimation);
 }
 
-QString InstallPathWidget::installPath() const {
-    return m_currentPath;
-}
-
 void InstallPathWidget::setInstallPath(const QString &path) {
-    // setText() alone would trigger textChanged -> onPathEdited() -> validatePath(), which
-    // would then run again explicitly below, firing validPathSelected() twice per call.
-    const QSignalBlocker blocker(m_pathLineEdit);
     m_pathLineEdit->setText(path);
     validatePath(path);
-}
-
-bool InstallPathWidget::isValidPath() const {
-    return m_isValid;
 }
 
 void InstallPathWidget::onBrowseClicked() {
@@ -130,13 +118,18 @@ void InstallPathWidget::onBrowseClicked() {
     }
 }
 
-void InstallPathWidget::onPathEdited(const QString &text) {
-    validatePath(text);
+void InstallPathWidget::onPathEdited() {
+    const auto normalized = [](const QString &path) { return QDir::cleanPath(QDir::fromNativeSeparators(path)); };
+    const QString path = m_pathLineEdit->text();
+    if (m_isValid && normalized(path) == normalized(m_currentPath)) {
+        return; // Every valid path starts a scan of the game folder.
+    }
+    validatePath(path);
 }
 
 void InstallPathWidget::validatePath(const QString &path) {
     m_currentPath = path;
-    m_isValid = checkFoxholeInstallation(path);
+    m_isValid = FoxholeDetector::isValidInstallPath(path);
 
     if (path.isEmpty()) {
         m_statusLabel->setText("");
@@ -155,51 +148,6 @@ void InstallPathWidget::validatePath(const QString &path) {
         style()->unpolish(m_statusLabel);
         style()->polish(m_statusLabel);
     }
-
-    emit pathChanged(path);
-}
-
-bool InstallPathWidget::checkFoxholeInstallation(const QString &path) const {
-    if (path.isEmpty()) {
-        return false;
-    }
-
-    QDir dir(path);
-    if (!dir.exists()) {
-        return false;
-    }
-
-#ifdef Q_OS_WIN
-    // Check for Windows executables
-    QStringList possibleExes = {
-        "Foxhole.exe",
-        "FoxholeClient.exe",
-        "FoxholeClient-Win64-Shipping.exe"
-    };
-
-    for (const QString &exe : possibleExes) {
-        if (QFile::exists(dir.filePath(exe))) {
-            return true;
-        }
-    }
-
-    QDir warDir = dir;
-    if (warDir.cd("War") && warDir.cd("Binaries") && warDir.cd("Win64")) {
-        for (const QString &exe : possibleExes) {
-            if (QFile::exists(warDir.filePath(exe))) {
-                return true;
-            }
-        }
-    }
-#endif
-
-    // Check for other Foxhole-specific directories
-    if (QDir(dir.filePath("War/Content/Paks")).exists() ||
-        QDir(dir.filePath("War/Content/Movies")).exists()) {
-        return true;
-    }
-
-    return false;
 }
 
 void InstallPathWidget::startAutoDetection() {
@@ -220,9 +168,9 @@ void InstallPathWidget::onDetectionComplete() {
 
     if (!detectedPath.isEmpty()) {
         setInstallPath(detectedPath);
+    } else {
+        emit gameNotFound();
     }
-
-    emit detectionFinished(detectedPath);
 }
 
 void InstallPathWidget::updateLoadingAnimation() {

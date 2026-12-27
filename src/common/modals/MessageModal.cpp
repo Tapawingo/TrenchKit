@@ -32,6 +32,7 @@ void MessageModal::setupUi(const QString &text, Icon icon, StandardButtons butto
     }
 
     m_textLabel = new QLabel(text, this);
+    m_textLabel->setTextFormat(Qt::PlainText); // Messages contain names from mod files.
     m_textLabel->setWordWrap(true);
     m_textLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; }")
                               .arg(Theme::Colors::TEXT_SECONDARY));
@@ -127,11 +128,4 @@ void MessageModal::critical(ModalManager *manager, const QString &title, const Q
     if (!manager) return;
     auto *modal = new MessageModal(title, text, Critical, Ok);
     manager->showModal(modal);
-}
-
-bool MessageModal::question(ModalManager *manager, const QString &title, const QString &text) {
-    if (!manager) return false;
-    auto *modal = new MessageModal(title, text, Question, Yes | No);
-    manager->showModal(modal);
-    return true;
 }

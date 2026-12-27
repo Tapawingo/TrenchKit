@@ -32,19 +32,10 @@ public:
      * @note Do not give @p content a parent before calling this.
      */
     void showModal(BaseModalContent *content);
-    void closeCurrentModal();
-    void closeAllModals();
     bool hasOpenModal() const;
 
-signals:
-    void modalOpened();
-    /**
-     * @brief Emitted when the top overlay closes; @p result is the @c BaseModalContent::Result value.
-     */
-    void modalClosed(int result);
-
 private slots:
-    void onOverlayClosed(int result);
+    void onOverlayClosed();
 
 private:
     QWidget *m_mainWindow;

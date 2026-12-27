@@ -20,6 +20,7 @@
  */
 struct ModConfig {
     QString modId;   ///< References ModInfo::id.
+    QString fileName; ///< Finds the mod if it was added again; empty in profiles saved by older versions.
     bool enabled;    ///< Enabled state captured at profile save time.
     int priority;    ///< Priority captured at profile save time.
 

@@ -11,7 +11,6 @@
 #include <QList>
 
 class ItchClient;
-class ItchAuth;
 class ModalManager;
 class QLineEdit;
 class QPushButton;
@@ -31,7 +30,6 @@ class ItchRegistrationModalContent : public BaseModalContent {
 
 public:
     explicit ItchRegistrationModalContent(ItchClient *client,
-                                         ItchAuth *auth,
                                          ModalManager *modalManager,
                                          const QString &modId,
                                          const QString &modName,
@@ -45,11 +43,8 @@ public:
 private slots:
     void onFetchClicked();
     void onAuthenticateClicked();
-    void onAuthStarted(const QString &browserUrl);
-    void onAuthComplete(const QString &apiKey);
-    void onAuthFailed(const QString &error);
     void onGameInfoReceived(const QString &gameId, const QString &title, const QString &author);
-    void onUploadsReceived(const QList<ItchUploadInfo> &uploads);
+    void onUploadsReceived(const QString &gameId, const QList<ItchUploadInfo> &uploads);
     void onError(const QString &error);
 
 private:
@@ -59,10 +54,8 @@ private:
     void showInputPage();
     void showAuthPage();
     void updateFooterButtons();
-    QString formatFileSize(qint64 bytes) const;
 
     ItchClient *m_client;
-    ItchAuth *m_auth;
     ModalManager *m_modalManager;
     QString m_localModId;
     QString m_localModName;

@@ -39,20 +39,18 @@ public:
      * @brief Returns the cached update info for @p modId; result is default-constructed if absent.
      */
     ModUpdateInfo getUpdateInfo(const QString &modId) const;
+    /**
+     * @brief Forgets the cached result, e.g. after the update was installed.
+     */
+    void clearUpdateForMod(const QString &modId);
 
 public slots:
     /**
      * @brief Queues all NexusMods-linked mods for update checking.
      */
     void checkAllModsForUpdates();
-    /**
-     * @brief Checks a single mod immediately, bypassing the queue.
-     */
-    void checkModForUpdate(const QString &modId);
-    void cancelCheck();
 
 signals:
-    void checkStarted();
     /**
      * @brief Emitted per mod as the queue is processed; @p current and @p total are queue positions.
      */
@@ -65,14 +63,20 @@ signals:
      * @brief Emitted when all queued mods have been checked; @p updatesFound is the total count.
      */
     void checkComplete(int updatesFound);
+    /**
+     * @brief Emitted once, before @c checkComplete(), if a mod could not be checked; has the last error.
+     */
     void errorOccurred(QString message);
 
 private slots:
-    void onModFilesReceived(const QList<NexusFileInfo> &files);
-    void onError(const QString &error);
+    void onModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files);
+    void onError(const QString &modId, const QString &error);
 
 private:
     void processNextMod();
+    void finishCheck();
+    /// Dialogs share the client, so replies for other ids arrive here too.
+    bool isCurrentRequest(const QString &modId) const;
     bool isUpdateAvailable(const QString &currentVersion, const QString &availableVersion) const;
     void findLatestVersion(const QList<NexusFileInfo> &files, const QString &currentFileId,
                           QString &latestVersion, QString &latestFileId, QDateTime &latestDate,
@@ -87,6 +91,7 @@ private:
     int m_totalMods = 0;
     int m_updatesFound = 0;
     bool m_isChecking = false;
+    QString m_lastError;
 
     QTimer m_rateLimitTimer;
     static constexpr int RATE_LIMIT_DELAY_MS = 500; ///< Delay between NexusMods API requests (ms).

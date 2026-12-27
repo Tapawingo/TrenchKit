@@ -1,5 +1,5 @@
 #include "NexusDownloadModalContent.h"
-#include "FileSelectionModalContent.h"
+#include "NexusFileList.h"
 #include "common/modals/MessageModal.h"
 #include "common/modals/ModalManager.h"
 #include "core/api/NexusModsClient.h"
@@ -7,7 +7,7 @@
 #include "core/utils/NexusUrlParser.h"
 #include "core/utils/Theme.h"
 #include "common/widgets/BrowserWidget.h"
-#include <algorithm>
+#include <QFile>
 #include <QEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -42,10 +42,26 @@ NexusDownloadModalContent::NexusDownloadModalContent(NexusModsClient *client,
     connect(m_client, &NexusModsClient::downloadProgress, this, &NexusDownloadModalContent::onDownloadProgress);
     connect(m_client, &NexusModsClient::downloadFinished, this, &NexusDownloadModalContent::onDownloadFinished);
     connect(m_client, &NexusModsClient::errorOccurred, this, &NexusDownloadModalContent::onError);
+    connect(m_client, &NexusModsClient::modFilesFailed, this, [this](const QString &modId, const QString &error) {
+        if (modId == m_currentModId) {
+            onError(error);
+        }
+    });
 
     connect(m_auth, &NexusModsAuth::authenticationStarted, this, &NexusDownloadModalContent::onAuthStarted, Qt::UniqueConnection);
     connect(m_auth, &NexusModsAuth::authenticationComplete, this, &NexusDownloadModalContent::onAuthComplete, Qt::UniqueConnection);
     connect(m_auth, &NexusModsAuth::authenticationFailed, this, &NexusDownloadModalContent::onAuthFailed, Qt::UniqueConnection);
+
+    connect(this, &BaseModalContent::rejected, this, [this]() {
+        if (isIdle()) {
+            return;
+        }
+        m_client->cancelDownload();
+        for (const NexusDownloadResult &result : std::as_const(m_results)) {
+            QFile::remove(result.filePath);
+        }
+        m_pendingMods.clear(); // Late replies must not go on with the queue.
+    });
 }
 
 void NexusDownloadModalContent::setupUi() {
@@ -208,19 +224,7 @@ void NexusDownloadModalContent::onDownloadClicked() {
         );
         connect(modal, &MessageModal::finished, this, [this, modal]() {
             if (modal->clickedButton() == MessageModal::Ok) {
-                m_currentModIndex = 0;
-                m_results.clear();
-                m_downloadedFilePaths.clear();
-                m_downloadedFiles.clear();
-
-                m_currentModId = m_pendingMods[0].modId;
-                m_currentFileId = m_pendingMods[0].fileId;
-
-                if (!m_client->hasApiKey()) {
-                    showAuthPage();
-                } else {
-                    startDownloadProcess();
-                }
+                startQueue();
             }
             modal->deleteLater();
         });
@@ -228,13 +232,15 @@ void NexusDownloadModalContent::onDownloadClicked() {
         return;
     }
 
+    startQueue();
+}
+
+void NexusDownloadModalContent::startQueue() {
     m_currentModIndex = 0;
     m_results.clear();
-    m_downloadedFilePaths.clear();
-    m_downloadedFiles.clear();
+    m_errors.clear();
 
     m_currentModId = m_pendingMods[0].modId;
-    m_currentFileId = m_pendingMods[0].fileId;
 
     if (!m_client->hasApiKey()) {
         showAuthPage();
@@ -251,6 +257,7 @@ void NexusDownloadModalContent::onAuthenticateClicked() {
 }
 
 void NexusDownloadModalContent::onAuthStarted(const QString &browserUrl) {
+    m_authenticateButton->setEnabled(true); // The page may be closed by accident; another click starts over.
     m_authStatusLabel->setText(tr("Opening browser for authentication...\n\nIf browser doesn't open, visit:\n%1").arg(browserUrl));
     QDesktopServices::openUrl(QUrl(browserUrl));
 }
@@ -267,6 +274,13 @@ void NexusDownloadModalContent::onAuthFailed(const QString &error) {
 }
 
 void NexusDownloadModalContent::startDownloadProcess() {
+    if (isIdle()) {
+        return;
+    }
+
+    m_selectedFiles.clear();
+    m_currentDownloadIndex = 0;
+    m_manualDownloadActive = false;
     showDownloadPage();
 
     if (m_pendingMods.size() > 1) {
@@ -280,6 +294,9 @@ void NexusDownloadModalContent::startDownloadProcess() {
 }
 
 void NexusDownloadModalContent::onModInfoReceived(const QString &author, const QString &description, const QString &) {
+    if (isIdle()) {
+        return;
+    }
     m_author = author;
     m_description = description;
 
@@ -293,58 +310,15 @@ void NexusDownloadModalContent::onModInfoReceived(const QString &author, const Q
     m_client->getModFiles(m_currentModId);
 }
 
-void NexusDownloadModalContent::onModFilesReceived(const QList<NexusFileInfo> &files) {
-    QList<NexusFileInfo> filtered;
-    for (const NexusFileInfo &file : files) {
-        if (file.categoryName.toUpper() != "ARCHIVED") {
-            filtered.append(file);
-        }
-    }
-
-    if (filtered.isEmpty()) {
-        MessageModal::warning(m_modalManager, tr("Error"), tr("No files found for this mod"));
-        showInputPage();
+void NexusDownloadModalContent::onModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files) {
+    if (isIdle() || modId != m_currentModId) {
         return;
     }
 
-    std::sort(filtered.begin(), filtered.end(), [this](const NexusFileInfo &a, const NexusFileInfo &b) {
-        auto getPriority = [](const QString &category) -> int {
-            QString cat = category.toUpper();
-            if (cat == "MAIN") return 1;
-            if (cat == "UPDATE") return 2;
-            if (cat == "OPTIONAL") return 3;
-            if (cat == "MISCELLANEOUS") return 4;
-            if (cat == "OLD_VERSION") return 5;
-            return 6;
-        };
-
-        int priorityA = getPriority(a.categoryName);
-        int priorityB = getPriority(b.categoryName);
-
-        if (priorityA != priorityB) {
-            return priorityA < priorityB;
-        }
-
-        return a.uploadedTime > b.uploadedTime;
-    });
-
-    QList<FileItem> items;
-    for (const NexusFileInfo &file : filtered) {
-        QString displayText = file.name;
-
-        if (!file.version.isEmpty()) {
-            displayText += QString(" (v%1)").arg(file.version);
-        }
-
-        if (file.sizeBytes > 0) {
-            displayText += QString(" - %1").arg(formatFileSize(file.sizeBytes));
-        }
-
-        if (!file.categoryName.isEmpty()) {
-            displayText += QString(" [%1]").arg(file.categoryName);
-        }
-
-        items.append({file.id, displayText});
+    const QList<NexusFileInfo> filtered = selectableNexusFiles(files);
+    if (filtered.isEmpty()) {
+        onError(tr("No files found for this mod"));
+        return;
     }
 
     QString selectionTitle = m_pendingMods.size() > 1
@@ -352,21 +326,15 @@ void NexusDownloadModalContent::onModFilesReceived(const QList<NexusFileInfo> &f
         : tr("Select Files - %1").arg(m_author);
 
     auto *selectionModal = new FileSelectionModalContent(
-        items,
+        nexusFileItems(filtered),
         selectionTitle,
         tr("Multiple files found. Select one or more (Ctrl+Click or Shift+Click):"),
         true
     );
 
     connect(selectionModal, &FileSelectionModalContent::accepted, this, [this, selectionModal, filtered]() {
-        m_selectedFileIds = selectionModal->getSelectedIds();
-        if (m_selectedFileIds.isEmpty()) {
-            showInputPage();
-            return;
-        }
-
         m_selectedFiles.clear();
-        for (const QString &fileId : m_selectedFileIds) {
+        for (const QString &fileId : selectionModal->getSelectedIds()) {
             for (const NexusFileInfo &file : filtered) {
                 if (file.id == fileId) {
                     m_selectedFiles.append(file);
@@ -376,19 +344,20 @@ void NexusDownloadModalContent::onModFilesReceived(const QList<NexusFileInfo> &f
         }
 
         m_currentDownloadIndex = 0;
-        m_downloadedFilePaths.clear();
-        m_downloadedFiles.clear();
         startNextDownload();
     });
 
     connect(selectionModal, &FileSelectionModalContent::rejected, this, [this]() {
-        showInputPage();
+        startNextMod(); // Skips this mod; the ones downloaded before are kept.
     });
 
     m_modalManager->showModal(selectionModal);
 }
 
 void NexusDownloadModalContent::onDownloadLinkReceived(const QString &url) {
+    if (isIdle()) {
+        return;
+    }
     QString fileName = QString("nexus_mod_%1_%2.tmp").arg(m_currentModId, m_currentFileId);
     QString savePath = generateTempPath(fileName);
 
@@ -419,11 +388,10 @@ void NexusDownloadModalContent::onDownloadProgress(qint64 received, qint64 total
 }
 
 void NexusDownloadModalContent::onDownloadFinished(const QString &savePath) {
-    m_downloadedFilePaths.append(savePath);
-
+    if (isIdle()) {
+        return;
+    }
     if (m_currentDownloadIndex < m_selectedFiles.size()) {
-        m_downloadedFiles.append(m_selectedFiles[m_currentDownloadIndex]);
-
         m_results.append({
             savePath,
             m_currentModId,
@@ -434,6 +402,10 @@ void NexusDownloadModalContent::onDownloadFinished(const QString &savePath) {
         });
     }
 
+    startNextFile();
+}
+
+void NexusDownloadModalContent::startNextFile() {
     m_currentDownloadIndex++;
 
     if (m_currentDownloadIndex < m_selectedFiles.size()) {
@@ -450,21 +422,24 @@ void NexusDownloadModalContent::onDownloadFinished(const QString &savePath) {
 void NexusDownloadModalContent::startNextMod() {
     m_currentModIndex++;
 
-    if (m_currentModIndex >= m_pendingMods.size()) {
-        m_statusLabel->setText(tr("All downloads complete!"));
-        m_progressBar->setValue(100);
-        accept();
+    if (m_currentModIndex < m_pendingMods.size()) {
+        m_currentModId = m_pendingMods[m_currentModIndex].modId;
+        startDownloadProcess();
         return;
     }
 
-    m_currentModId = m_pendingMods[m_currentModIndex].modId;
-    m_currentFileId = m_pendingMods[m_currentModIndex].fileId;
-    m_selectedFiles.clear();
-    m_selectedFileIds.clear();
-    m_currentDownloadIndex = 0;
-    m_manualDownloadActive = false;
-
-    startDownloadProcess();
+    if (!m_errors.isEmpty()) {
+        MessageModal::warning(m_modalManager, tr("Error"),
+                              tr("These downloads failed:") + QStringLiteral("\n\n") + m_errors.join('\n'));
+    }
+    m_pendingMods.clear();
+    if (m_results.isEmpty()) {
+        showInputPage();
+        return;
+    }
+    m_statusLabel->setText(tr("All downloads complete!"));
+    m_progressBar->setValue(100);
+    accept();
 }
 
 void NexusDownloadModalContent::ensureBrowserPage() {
@@ -536,18 +511,21 @@ void NexusDownloadModalContent::onBrowserFileDownloaded(const QString &filePath,
 }
 
 void NexusDownloadModalContent::onError(const QString &error) {
+    if (isIdle()) {
+        return;
+    }
+
     if (error == "PREMIUM_REQUIRED") {
         // Direct downloads via the API require Premium; fall back to the in-app browser
         // straight away rather than asking the user to confirm first.
-        m_currentDownloadIndex = 0;
-        if (m_selectedFiles.size() > 1) {
-            m_downloadedFilePaths.clear();
-            m_downloadedFiles.clear();
-        }
         startBrowserDownload();
     } else {
-        MessageModal::warning(m_modalManager, tr("Error"), error);
-        showInputPage();
+        // One failed file must not cost the user the finished ones: note it and go on.
+        const bool fileFailed = m_currentDownloadIndex < m_selectedFiles.size();
+        const QString url = m_pendingMods[m_currentModIndex].url;
+        m_errors.append((fileFailed ? url + " (" + m_selectedFiles[m_currentDownloadIndex].name + ")" : url)
+                        + ": " + error);
+        startNextFile();
     }
 }
 
@@ -580,22 +558,6 @@ void NexusDownloadModalContent::startNextDownload() {
 
     m_statusLabel->setText(statusText);
     m_client->getDownloadLink(m_currentModId, m_currentFileId);
-}
-
-QString NexusDownloadModalContent::formatFileSize(qint64 bytes) const {
-    const qint64 KB = 1024;
-    const qint64 MB = KB * 1024;
-    const qint64 GB = MB * 1024;
-
-    if (bytes >= GB) {
-        return tr("%1 GB").arg(bytes / static_cast<double>(GB), 0, 'f', 2);
-    } else if (bytes >= MB) {
-        return tr("%1 MB").arg(bytes / static_cast<double>(MB), 0, 'f', 2);
-    } else if (bytes >= KB) {
-        return tr("%1 KB").arg(bytes / static_cast<double>(KB), 0, 'f', 2);
-    } else {
-        return tr("%1 bytes").arg(bytes);
-    }
 }
 
 void NexusDownloadModalContent::changeEvent(QEvent *event) {

@@ -16,27 +16,15 @@ Requires Docker to be installed and running.
 """
 
 import argparse
-import re
 import subprocess
 import textwrap
 from pathlib import Path
 
+from package_release import read_version
+
 
 DEFAULT_QT_VERSION = "6.10.1"
 IMAGE_TAG = "trenchkit-linux-builder:latest"
-
-
-def read_version(project_root: Path) -> str:
-    cmake_file = project_root / "cmake" / "version.cmake"
-    content = cmake_file.read_text(encoding="utf-8")
-    major = re.search(r"TRENCHKIT_VERSION_MAJOR\s+(\d+)", content).group(1)
-    minor = re.search(r"TRENCHKIT_VERSION_MINOR\s+(\d+)", content).group(1)
-    patch = re.search(r"TRENCHKIT_VERSION_PATCH\s+(\d+)", content).group(1)
-    pre   = re.search(r'TRENCHKIT_VERSION_PRERELEASE\s+"([^"]*)"', content)
-    version = f"{major}.{minor}.{patch}"
-    if pre and pre.group(1):
-        version += f"-{pre.group(1)}"
-    return version
 
 
 def run(cmd: list, **kwargs) -> None:
@@ -244,7 +232,7 @@ def main() -> int:
 
     # ── 5. Build + package ───────────────────────────────────────────────────
     version       = read_version(project_root)
-    appimage_name = f"TrenchKit-{version}.AppImage"
+    appimage_name = f"TrenchKit-{version}-x86_64.AppImage"  # MainWindow::selectUpdateAssetName() looks for this name
     zip_name      = f"linux-{version}.zip"
     appimage_path = dist_dir / appimage_name
     zip_path      = dist_dir / zip_name

@@ -10,6 +10,8 @@
 #include <QVBoxLayout>
 #include <QStandardPaths>
 #include <QDir>
+#include <QFile>
+#include <QPointer>
 #include <QFileInfo>
 
 ItchModUpdateModalContent::ItchModUpdateModalContent(const ModInfo &mod,
@@ -45,6 +47,7 @@ void ItchModUpdateModalContent::setupUi() {
     m_titleLabel = new QLabel(tr("Updating: %1").arg(m_mod.name), this);
     m_titleLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; font-weight: bold; }")
                                .arg(Theme::Colors::TEXT_SECONDARY));
+    m_titleLabel->setTextFormat(Qt::PlainText);
     bodyLayout()->addWidget(m_titleLabel);
 
     QString versionText = tr("%1 → %2")
@@ -108,14 +111,15 @@ void ItchModUpdateModalContent::onDownloadProgress(qint64 received, qint64 total
 }
 
 void ItchModUpdateModalContent::onDownloadFinished(const QString &savePath) {
-    m_downloadedPath = savePath;
     m_statusLabel->setText(tr("Installing update..."));
     m_progressBar->setRange(0, 0);
 
+    // The manager is the context, so the download is also deleted when this dialog is closed first.
     m_installToken = m_modManager->replaceModFromFile(m_mod.id, savePath, m_updateInfo.availableVersion,
-                                     m_updateInfo.availableUploadId, m_updateInfo.availableUploadDate,
-                                     this, [this](bool installed) {
-        if (m_cancelled) {
+                                     m_mod.nexusFileId, m_updateInfo.availableUploadDate,
+                                     m_modManager, [this, self = QPointer(this), savePath](bool installed) {
+        QFile::remove(savePath);
+        if (!self || m_cancelled) {
             return;
         }
         m_progressBar->setRange(0, 100);
@@ -127,13 +131,12 @@ void ItchModUpdateModalContent::onDownloadFinished(const QString &savePath) {
             return;
         }
 
-        ModInfo updated = m_modManager->getMod(m_mod.id);
-        updated.itchUploadId = m_updateInfo.availableUploadId;
-        m_modManager->updateModMetadata(updated);
-
         MessageModal::information(m_modalManager, tr("Success"), tr("Mod updated successfully!"));
         accept();
     });
+    if (m_installToken) {
+        connect(this, &QObject::destroyed, m_modManager, [token = m_installToken]() { token->cancel(); });
+    }
 }
 
 void ItchModUpdateModalContent::onError(const QString &error) {

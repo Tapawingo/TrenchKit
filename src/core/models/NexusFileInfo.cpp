@@ -17,7 +17,7 @@ NexusFileInfo NexusFileInfo::fromJson(const QJsonObject &json) {
     info.name = json.value("name").toString();
     info.version = json.value("version").toString();
     info.description = json.value("description").toString();
-    info.sizeBytes = json.value("size").toInteger();
+    info.sizeBytes = json.value("size").toInteger() * 1024; // Sent in kilobytes.
     info.categoryName = json.value("category_name").toString();
 
     qint64 timestamp = json.value("uploaded_timestamp").toInteger();

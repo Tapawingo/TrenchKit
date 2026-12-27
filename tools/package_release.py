@@ -44,6 +44,21 @@ def copy_tree(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+def copy_msvc_runtime(staging_dir: Path) -> None:
+    """The app does not start without these DLLs, and not every PC has them."""
+    redist_dir = os.environ.get("VCToolsRedistDir")
+    dlls = sorted(Path(redist_dir).glob("x64/Microsoft.VC*.CRT/*.dll")) if redist_dir else []
+    names = {dll.name.lower() for dll in dlls}
+    missing = {"msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"} - names
+    if missing:
+        raise RuntimeError(
+            f"Missing the Visual C++ runtime ({', '.join(sorted(missing))}). "
+            "Run this from an x64 Native Tools / Developer prompt for Visual Studio."
+        )
+    for dll in dlls:
+        shutil.copy2(dll, staging_dir / dll.name)
+
+
 def stage_release_payload(build_dir: Path, staging_dir: Path, notices_file: Path) -> None:
     if staging_dir.exists():
         shutil.rmtree(staging_dir)
@@ -66,6 +81,8 @@ def stage_release_payload(build_dir: Path, staging_dir: Path, notices_file: Path
 
     for dll_path in build_dir.glob("*.dll"):
         shutil.copy2(dll_path, staging_dir / dll_path.name)
+
+    copy_msvc_runtime(staging_dir)
 
     # The bundled libraries' licenses require their notices to travel with the binaries.
     if not notices_file.exists():

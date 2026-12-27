@@ -47,8 +47,9 @@ signals:
     void nxmLinkRequested(const QUrl &url);
     void downloadStarted(const QString &suggestedFileName);
     void downloadProgress(qint64 received, qint64 total);
-    /// @brief A download completed; @p filePath is a temporary file the caller now owns.
-    void fileDownloaded(const QString &filePath, const QString &suggestedFileName);
+    /// @brief A download completed; @p filePath is a temporary file the caller now owns and @p pageUrl
+    /// the page it was started from, which may not be the one shown now.
+    void fileDownloaded(const QString &filePath, const QString &suggestedFileName, const QUrl &pageUrl);
     void downloadFailed(const QString &reason);
 
 private slots:
@@ -58,7 +59,6 @@ private slots:
 private:
     static QWebEngineProfile* sharedProfile();
     QString generateTempDownloadPath(const QString &suggestedFileName) const;
-    QString formatFileSize(qint64 bytes) const;
     void updateDownloadLabel(qint64 received, qint64 total);
 
     QWebEngineView *m_view;

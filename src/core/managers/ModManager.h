@@ -14,8 +14,10 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 /**
  * @brief Manages the mod list, load order, and pak file deployment.
@@ -56,7 +58,8 @@ public:
      * Use C++20 designated initializers: `addMod(path, {.name = "My Mod", .nexusModId = "123"})`.
      */
     struct AddModParams {
-        QString name;
+        QString name;     ///< Shown in the list; empty derives it from the file name.
+        QString fileName; ///< Name in storage; empty keeps the name of the added file.
         QString nexusModId;
         QString nexusFileId;
         QString nexusUrl;
@@ -65,7 +68,6 @@ public:
         QString version;
         QString itchGameId;
         QString itchUrl;
-        QString itchUploadId;
         QDateTime uploadDate;
     };
 
@@ -73,7 +75,7 @@ public:
      * @brief Registers a pak file and copies it into managed storage.
      * @returns false if the file is not a valid pak, cannot be read, or a mod with the same ID already exists.
      */
-    bool addMod(const QString &pakFilePath, const AddModParams &params = {});
+    bool addMod(const QString &pakFilePath, const AddModParams &params = {}, QString *addedId = nullptr);
 
     /**
      * @brief Like @c addMod(), but copies the pak into storage on a worker thread.
@@ -84,7 +86,8 @@ public:
      * @returns A token that cancels the copy; the callback then receives false without an error signal.
      */
     CancelTokenPtr addModAsync(const QString &pakFilePath, const AddModParams &params,
-                               QObject *context, std::function<void(bool)> onFinished);
+                               QObject *context, std::function<void(bool)> onFinished,
+                               CancelTokenPtr token = {});
 
     /**
      * @brief Removes a mod and deletes its pak from storage and the paks folder.
@@ -132,13 +135,28 @@ public:
     bool disableMod(const QString &modId);
 
     /**
-     * @brief Disables every enabled mod in a single batch operation.
+     * @brief Disables every enabled mod in a single batch operation, but leaves those in @p except on.
      */
-    bool disableAllMods();
+    bool disableAllMods(const QStringList &except = {});
     /**
      * @brief Disables a specific set of mods by ID.
      */
     bool disableMods(const QStringList &modIds);
+
+    /**
+     * @brief Copies the mod list and every stored pak to @p backupDir, which must not exist yet.
+     * @returns false (after emitting @c errorOccurred and removing the partial backup) if any file fails.
+     */
+    bool createBackup(const QString &backupDir, int *copiedPaks);
+
+    /**
+     * @brief Replaces the mod list and stored paks with those in @p backupDir and updates the game folder.
+     *
+     * Nothing changes if the backup is unreadable or a current mod cannot be disabled. If a stored pak
+     * cannot be replaced, the list stays and its mods are enabled again, but earlier paks are the backup's.
+     * @returns false after emitting @c errorOccurred on failure.
+     */
+    bool restoreBackup(const QString &backupDir, int *restoredPaks);
 
     /**
      * @brief What an asynchronous enable job achieved.
@@ -172,9 +190,17 @@ public:
                                        std::function<void(const EnableOutcome &)> onFinished);
 
     /**
-     * @brief Changes the load-order priority of a mod and renumbers enabled mods.
+     * @brief Mods that "Launch without mods" disabled and that are still disabled; survives a restart.
      */
-    bool setModPriority(const QString &modId, int priority);
+    QStringList pendingRestore() const;
+    /// Empty forgets the list: whoever sets up another set of mods must not get the old ones added later.
+    void setPendingRestore(const QStringList &modIds);
+    /**
+     * @brief Enables @p modIds like @c setModsEnabledAsync(); forgets the pending list unless a mod failed.
+     */
+    CancelTokenPtr restorePendingAsync(const QStringList &modIds, QObject *context,
+                                       std::function<void(const EnableOutcome &)> onFinished);
+
     /**
      * @brief Applies a map of modId → priority in one atomic operation.
      */
@@ -220,6 +246,10 @@ public:
      */
     void syncEnabledModsWithPaks();
     /**
+     * @brief Returns true when @c syncEnabledModsWithPaks() has whole paks to copy, which can take minutes.
+     */
+    [[nodiscard]] bool enabledPaksMissing() const;
+    /**
      * @brief Produces a human-readable display name from a raw pak filename.
      */
     QString cleanModName(const QString &fileName) const;
@@ -245,7 +275,6 @@ signals:
      */
     void modsChanged();
     void modEnabled(const QString &modId);
-    void modDisabled(const QString &modId);
     void modAdded(const QString &modId);
     void modRemoved(const QString &modId);
     void errorOccurred(const QString &error);
@@ -274,6 +303,8 @@ private:
     static StagedPak stagePak(const QString &source, const QString &stagedPath, const CancelToken *cancel);
     bool prepareAdd(const QString &pakFilePath, const AddModParams &params, PendingAdd *pending);
     bool finishAdd(PendingAdd &pending, const StagedPak &staged);
+    /// True if a mod in the list uses this file name and its pak exists.
+    bool isInstalled(const QString &fileName) const;
     bool prepareReplace(const QString &modId, const QString &newPakPath, const QString &newVersion,
                         const QString &newFileId, const QDateTime &uploadDate, PendingReplace *pending);
     /// With @p deferReenable a previously enabled mod is not re-enabled here; @p needsReenable tells the caller to.
@@ -284,10 +315,14 @@ private:
                                  std::function<void(bool)> onFinished, CancelTokenPtr token,
                                  std::shared_ptr<void> keepAlive);
 
+    /// The caller holds @c m_modsMutex.
+    QList<ModInfo>::iterator findMod(const QString &modId);
+    QList<ModInfo>::const_iterator findMod(const QString &modId) const;
     QString getModFilePath(const QString &modId) const;
     QString getMetadataFilePath() const;
+    QString damagedListMessage() const;
     bool copyModToPaks(const ModInfo &mod);
-    /// Copies the pak on the calling thread. Only the synchronous replaceMod() may use it.
+    /// Copies the pak on the calling thread. Only replaceMod() and a failed restoreBackup() may use it.
     bool enableModBlocking(const QString &modId);
     bool removeModFromPaks(const ModInfo &mod);
     void sortModsByPriority();
@@ -295,9 +330,11 @@ private:
      * @brief Generates the zero-padded numbered filename for a mod (e.g. "001_modname.pak").
      */
     QString generateNumberedFileName(int priority, const QString &originalFileName) const;
-    void updateNumberedFileNames();
-    void renumberEnabledMods();
-    bool isBaseGamePak(const QString &fileName) const;
+    /// One above the highest priority in use; removed mods leave gaps, so the list size is not enough.
+    int nextPriority() const;
+    /// Returns the names of the mods whose pak could not be renamed (in use) or copied (disk full).
+    QStringList renumberEnabledMods();
+    void reportStuckMods(const QStringList &names);
 
     /**
      * @brief Width of the zero-padded priority prefix (e.g. 3 → "001_").
@@ -308,11 +345,13 @@ private:
     QString m_modsStoragePath;
     QList<ModInfo> m_mods;
     mutable QRecursiveMutex m_modsMutex;
+    std::atomic_bool m_loadFailed = false; ///< The stored list exists but could not be read; it must not be overwritten.
 
     QList<std::shared_ptr<EnableJob>> m_enableQueue;
     bool m_enableRunning = false;
     QSet<QString> m_enablingIds;
     std::shared_ptr<EnableJob> m_runningEnable;
+    std::optional<QStringList> m_pendingRestore; ///< Unset until changed; then it counts, not the file.
 };
 
 #endif // MODMANAGER_H

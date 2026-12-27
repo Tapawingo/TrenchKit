@@ -33,7 +33,6 @@ public:
     void setRange(int minimum, int maximum);
     void setValue(int value);
     void setLabelText(const QString &text);
-    void setCancelButtonEnabled(bool enabled);
 
 signals:
     /**

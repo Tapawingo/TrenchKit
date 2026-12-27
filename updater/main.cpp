@@ -1,3 +1,5 @@
+#include "AppFileSwap.h"
+
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
@@ -18,13 +20,14 @@
 #endif
 
 namespace fs = std::filesystem;
+using AppFileSwap::toUtf8;
 
 struct InstallArgs {
     bool install = false;
     fs::path appDir;
     fs::path newDir;
     fs::path updatesDir;
-    std::wstring exeName;
+    fs::path exeName;
     // AppImage mode (Linux)
     fs::path appImagePath;  ///< Path to the current AppImage file
     fs::path newFilePath;   ///< Path to the new AppImage to install
@@ -110,37 +113,11 @@ static void showErrorDialog(const fs::path &logPath, const std::string &message)
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-static fs::path helperExecutableName(const char *argv0) {
-    if (argv0 && *argv0) {
-        return fs::path(argv0).filename();
-    }
-#if defined(_WIN32)
-    return fs::path(L"TrenchKitUpdater.exe");
-#else
-    return fs::path("TrenchKitUpdater");
-#endif
-}
-
-static bool equalsIgnoreCase(const std::wstring &a, const std::wstring &b) {
-#if defined(_WIN32)
-    return _wcsicmp(a.c_str(), b.c_str()) == 0;
-#else
-    return a == b;
-#endif
-}
-
-#if defined(_WIN32)
-static bool shouldSkipCopy(const fs::path &name) {
-    const std::wstring lower = name.wstring();
-    return equalsIgnoreCase(lower, L"libgcc_s_seh-1.dll")
-        || equalsIgnoreCase(lower, L"libstdc++-6.dll")
-        || equalsIgnoreCase(lower, L"libwinpthread-1.dll");
-}
-#endif
-
-static bool parseArgs(int argc, char **argv, InstallArgs &out) {
+/// @p Char is wchar_t on Windows: the narrow arguments cannot hold names outside the system code page.
+template <typename Char>
+static bool parseArgs(int argc, Char **argv, InstallArgs &out) {
     for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
+        const fs::path arg = argv[i];
         if (arg == "--install") {
             out.install = true;
         } else if (arg == "--app-dir" && i + 1 < argc) {
@@ -150,8 +127,7 @@ static bool parseArgs(int argc, char **argv, InstallArgs &out) {
         } else if (arg == "--updates-dir" && i + 1 < argc) {
             out.updatesDir = fs::path(argv[++i]);
         } else if (arg == "--exe-name" && i + 1 < argc) {
-            const std::string exe = argv[++i];
-            out.exeName = std::wstring(exe.begin(), exe.end());
+            out.exeName = fs::path(argv[++i]);
         } else if (arg == "--appimage-path" && i + 1 < argc) {
             out.appImagePath = fs::path(argv[++i]);
         } else if (arg == "--new-file" && i + 1 < argc) {
@@ -209,140 +185,8 @@ static void waitForAppExit(const fs::path &logDir, int pid) {
 }
 #endif
 
-static bool isHelperExecutable(const fs::path &name, const fs::path &helperName) {
 #if defined(_WIN32)
-    return equalsIgnoreCase(name.wstring(), helperName.wstring());
-#else
-    return name == helperName;
-#endif
-}
-
-static bool copyRecursive(const fs::path &from, const fs::path &to, const fs::path &helperName) {
-    std::error_code ec;
-    fs::create_directories(to, ec);
-    if (ec) {
-        appendLog(to, "Failed to create target directory: " + ec.message(), LogLevel::Error);
-        return false;
-    }
-
-    for (const auto &entry : fs::recursive_directory_iterator(from)) {
-        const auto relPath = fs::relative(entry.path(), from, ec);
-        if (ec) {
-            appendLog(to, "Failed to resolve relative path: " + ec.message(), LogLevel::Error);
-            return false;
-        }
-        const fs::path name = relPath.filename();
-        if (isHelperExecutable(name, helperName)) {
-            continue;
-        }
-        const fs::path destPath = to / relPath;
-        if (entry.is_directory()) {
-            fs::create_directories(destPath, ec);
-            if (ec) {
-                appendLog(to, "Failed to create directory " + destPath.string() + ": " + ec.message(),
-                          LogLevel::Error);
-                return false;
-            }
-            continue;
-        }
-        if (entry.is_regular_file()) {
-            fs::create_directories(destPath.parent_path(), ec);
-            if (ec) {
-                appendLog(to, "Failed to create parent directory " + destPath.parent_path().string()
-                               + ": " + ec.message(), LogLevel::Error);
-                return false;
-            }
-#if defined(_WIN32)
-            if (fs::exists(destPath, ec) && shouldSkipCopy(name)) {
-                appendLog(to, "Skipping locked runtime file: " + destPath.string());
-                continue;
-            }
-#endif
-            bool copied = fs::copy_file(entry.path(), destPath, fs::copy_options::overwrite_existing, ec);
-            if (ec || !copied) {
-#if defined(_WIN32)
-                if (ec.value() == static_cast<int>(std::errc::file_exists)) {
-                    appendLog(to, "Destination exists, retrying remove+copy: " + destPath.string());
-                    ec.clear();
-                    fs::remove(destPath, ec);
-                    if (!ec) {
-                        copied = fs::copy_file(entry.path(), destPath, fs::copy_options::overwrite_existing, ec);
-                    }
-                }
-                if (ec.value() == static_cast<int>(std::errc::permission_denied)) {
-                    appendLog(to, "Skipping locked file: " + destPath.string(), LogLevel::Warn);
-                    ec.clear();
-                    continue;
-                }
-#endif
-                if (ec) {
-#if defined(_WIN32)
-                    if (shouldSkipCopy(name)) {
-                        appendLog(to, "Skipping copy failure for runtime file " + destPath.string()
-                                       + ": " + ec.message(), LogLevel::Warn);
-                        ec.clear();
-                        continue;
-                    }
-#endif
-                    appendLog(to, "Failed to copy " + entry.path().string() + " to "
-                                   + destPath.string() + ": " + ec.message(), LogLevel::Error);
-                    return false;
-                }
-            }
-        }
-    }
-
-    return true;
-}
-
-static void removeOldAppFiles(const fs::path &appDir, const fs::path &newDir, const fs::path &helperName) {
-    std::error_code ec;
-
-    // Only remove entries that are actually part of the new release, so any
-    // file or folder the user added next to the exe (e.g. a locally-tested
-    // `locales/` folder, see src/locales/TRANSLATING.md) survives an update.
-    std::vector<fs::path> newVersionEntries;
-    for (const auto &entry : fs::directory_iterator(newDir, ec)) {
-        newVersionEntries.push_back(entry.path().filename());
-    }
-    auto isShipped = [&](const fs::path &name) {
-        for (const auto &shipped : newVersionEntries) {
-#if defined(_WIN32)
-            if (equalsIgnoreCase(name.wstring(), shipped.wstring())) return true;
-#else
-            if (name == shipped) return true;
-#endif
-        }
-        return false;
-    };
-
-    for (const auto &entry : fs::directory_iterator(appDir)) {
-        const fs::path name = entry.path().filename();
-        if (isHelperExecutable(name, helperName)) {
-            continue;
-        }
-#if defined(_WIN32)
-        if (equalsIgnoreCase(name.wstring(), L"updates")) {
-            continue;
-        }
-#else
-        if (name == "updates") {
-            continue;
-        }
-#endif
-        if (!isShipped(name)) {
-            continue;
-        }
-        fs::remove_all(entry.path(), ec);
-        if (ec) {
-            appendLog(appDir, "Failed to remove " + entry.path().string() + ": " + ec.message(),
-                      LogLevel::Warn);
-        }
-    }
-}
-
-#if defined(_WIN32)
-static bool launchApp(const fs::path &appDir, const std::wstring &exeName) {
+static bool launchApp(const fs::path &appDir, const fs::path &exeName) {
     const fs::path exePath = appDir / exeName;
     const HINSTANCE result = ShellExecuteW(
         nullptr,
@@ -355,7 +199,11 @@ static bool launchApp(const fs::path &appDir, const std::wstring &exeName) {
 }
 #endif
 
+#if defined(_WIN32)
+int wmain(int argc, wchar_t **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
     InstallArgs args;
     if (!parseArgs(argc, argv, args)) {
         std::cerr << "Usage:\n"
@@ -365,7 +213,6 @@ int main(int argc, char **argv) {
                      "--new-file <file> [--updates-dir <dir>] [--pid <pid>]\n";
         return 1;
     }
-    const fs::path helperName = helperExecutableName(argv[0]);
 
     if (!args.updatesDir.empty()) {
         g_updatesDir = args.updatesDir;
@@ -380,30 +227,30 @@ int main(int argc, char **argv) {
     const fs::path resolvedLog = (g_updatesDir.empty() ? (logDir / "updates") : g_updatesDir) / "updater.log";
 
     appendLog(logDir, "Updater started.");
-    appendLog(logDir, "Log file: " + resolvedLog.string());
+    appendLog(logDir, "Log file: " + toUtf8(resolvedLog));
 
     // Log all arguments for diagnostics
-    if (!args.appDir.empty())       appendLog(logDir, "  --app-dir       " + args.appDir.string());
-    if (!args.newDir.empty())       appendLog(logDir, "  --new-dir       " + args.newDir.string());
-    if (!args.updatesDir.empty())   appendLog(logDir, "  --updates-dir   " + args.updatesDir.string());
+    if (!args.appDir.empty())       appendLog(logDir, "  --app-dir       " + toUtf8(args.appDir));
+    if (!args.newDir.empty())       appendLog(logDir, "  --new-dir       " + toUtf8(args.newDir));
+    if (!args.updatesDir.empty())   appendLog(logDir, "  --updates-dir   " + toUtf8(args.updatesDir));
     if (!args.exeName.empty())      appendLog(logDir, "  --exe-name      "
-                                              + std::string(args.exeName.begin(), args.exeName.end()));
-    if (!args.appImagePath.empty()) appendLog(logDir, "  --appimage-path " + args.appImagePath.string());
-    if (!args.newFilePath.empty())  appendLog(logDir, "  --new-file      " + args.newFilePath.string());
+                                              + toUtf8(args.exeName));
+    if (!args.appImagePath.empty()) appendLog(logDir, "  --appimage-path " + toUtf8(args.appImagePath));
+    if (!args.newFilePath.empty())  appendLog(logDir, "  --new-file      " + toUtf8(args.newFilePath));
     if (args.waitPid > 0)           appendLog(logDir, "  --pid           " + std::to_string(args.waitPid));
 
 #if !defined(_WIN32)
     // ── AppImage mode (Linux) ────────────────────────────────────────────────
     if (!args.appImagePath.empty()) {
         appendLog(logDir, "Mode: AppImage");
-        appendLog(logDir, "Current AppImage: " + args.appImagePath.string());
-        appendLog(logDir, "New AppImage:     " + args.newFilePath.string());
+        appendLog(logDir, "Current AppImage: " + toUtf8(args.appImagePath));
+        appendLog(logDir, "New AppImage:     " + toUtf8(args.newFilePath));
 
         waitForAppExit(logDir, args.waitPid);
 
         if (!fs::exists(args.newFilePath)) {
-            logAndStderr(logDir, "New AppImage not found: " + args.newFilePath.string());
-            showErrorDialog(resolvedLog, "Update failed: new AppImage not found at:\n" + args.newFilePath.string());
+            logAndStderr(logDir, "New AppImage not found: " + toUtf8(args.newFilePath));
+            showErrorDialog(resolvedLog, "Update failed: new AppImage not found at:\n" + toUtf8(args.newFilePath));
             return 1;
         }
 
@@ -413,10 +260,16 @@ int main(int argc, char **argv) {
         if (ec) {
             appendLog(logDir, "rename failed (" + ec.message() + "), falling back to copy.");
             ec.clear();
-            fs::copy_file(args.newFilePath, args.appImagePath,
-                          fs::copy_options::overwrite_existing, ec);
+            // Copied next to the old file first, so a failed copy leaves the old one usable.
+            const fs::path partPath = args.appImagePath.string() + ".part";
+            fs::copy_file(args.newFilePath, partPath, fs::copy_options::overwrite_existing, ec);
+            if (!ec) {
+                fs::rename(partPath, args.appImagePath, ec);
+            }
             if (ec) {
                 logAndStderr(logDir, "Failed to replace AppImage: " + ec.message());
+                std::error_code removeEc;
+                fs::remove(partPath, removeEc);
                 showErrorDialog(resolvedLog, "Update failed: could not replace the AppImage.\n" + ec.message());
                 return 1;
             }
@@ -432,7 +285,7 @@ int main(int argc, char **argv) {
                       LogLevel::Warn);
         }
 
-        appendLog(logDir, "Update applied. Relaunching: " + args.appImagePath.string());
+        appendLog(logDir, "Update applied. Relaunching: " + toUtf8(args.appImagePath));
         execl(args.appImagePath.c_str(), args.appImagePath.filename().c_str(), nullptr);
         logAndStderr(logDir, "execl failed — please relaunch manually.");
         showErrorDialog(resolvedLog, "Update applied, but TrenchKit failed to relaunch.\nPlease start it manually.");
@@ -442,9 +295,9 @@ int main(int argc, char **argv) {
 
     // ── Directory mode ───────────────────────────────────────────────────────
     appendLog(logDir, "Mode: directory");
-    appendLog(logDir, "App dir: " + args.appDir.string());
-    appendLog(logDir, "New dir: " + args.newDir.string());
-    appendLog(logDir, "Exe name: " + std::string(args.exeName.begin(), args.exeName.end()));
+    appendLog(logDir, "App dir: " + toUtf8(args.appDir));
+    appendLog(logDir, "New dir: " + toUtf8(args.newDir));
+    appendLog(logDir, "Exe name: " + toUtf8(args.exeName));
 
 #if defined(_WIN32)
     waitForAppExit(args.appDir, args.waitPid);
@@ -453,25 +306,31 @@ int main(int argc, char **argv) {
 #endif
 
     if (!fs::exists(args.newDir)) {
-        logAndStderr(logDir, "New version directory not found: " + args.newDir.string());
+        logAndStderr(logDir, "New version directory not found: " + toUtf8(args.newDir));
 #if defined(_WIN32)
         showErrorDialog(resolvedLog, L"Update failed: new version directory not found.");
 #else
-        showErrorDialog(resolvedLog, "Update failed: new version directory not found:\n" + args.newDir.string());
+        showErrorDialog(resolvedLog, "Update failed: new version directory not found:\n" + toUtf8(args.newDir));
 #endif
         return 1;
     }
 
-    appendLog(logDir, "Removing old app files.");
-    removeOldAppFiles(args.appDir, args.newDir, helperName);
-
-    appendLog(logDir, "Copying new version files.");
-    if (!copyRecursive(args.newDir, args.appDir, helperName)) {
-        logAndStderr(logDir, "Failed to copy new version files.");
+    appendLog(logDir, "Replacing app files.");
+    const auto log = [&logDir](const std::string &message) { appendLog(logDir, message); };
+    const AppFileSwap::Result result = AppFileSwap::replaceAppFiles(args.appDir, args.newDir, log);
+    if (result != AppFileSwap::Result::Installed) {
+        logAndStderr(logDir, "Failed to replace the app files.");
+        std::string message = "The update could not be installed, so TrenchKit was not changed.\n"
+                              "Close every TrenchKit window and try again.";
+        if (result == AppFileSwap::Result::Broken) {
+            message = "The update failed and some old files could not be put back.\n"
+                      "Please reinstall TrenchKit. The old files are in the folder "
+                      + std::string(AppFileSwap::BackupDirName) + " next to the app.";
+        }
 #if defined(_WIN32)
-        showErrorDialog(resolvedLog, L"Update failed while copying new version files.");
+        showErrorDialog(resolvedLog, fs::path(message).wstring());
 #else
-        showErrorDialog(resolvedLog, "Update failed while copying new version files.");
+        showErrorDialog(resolvedLog, message);
 #endif
         return 1;
     }
@@ -486,7 +345,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 #else
-    const fs::path exePath = args.appDir / std::string(args.exeName.begin(), args.exeName.end());
+    const fs::path exePath = args.appDir / args.exeName;
 
     // fs::copy_file does not preserve execute bits — set them explicitly.
     {

@@ -120,7 +120,7 @@ Place your manifest at `War/Mod/Manifest.xml` in your content directory before p
 u4pak.py pack War-WindowsNoEditor_MyMod.pak War
 ```
 
-**Important:** The manifest must be stored **uncompressed** inside the pak. TrenchKit cannot read compressed entries. If your packer compresses everything by default, make sure `Mod/Manifest.xml` is excluded from compression.
+**Important:** TrenchKit reads the manifest from paks of version 1 to 8, stored uncompressed or compressed with **Zlib**. Other compression methods (such as Oodle) and encrypted entries cannot be read. If in doubt, exclude `Mod/Manifest.xml` from compression.
 
 ## Platform-Specific Guides
 

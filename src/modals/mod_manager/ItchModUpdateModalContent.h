@@ -62,7 +62,6 @@ private:
     QLabel *m_statusLabel;
     QPushButton *m_cancelButton;
 
-    QString m_downloadedPath;
     CancelTokenPtr m_installToken;
     bool m_cancelled = false;
 };

@@ -1,5 +1,5 @@
 #include "NexusRegistrationModalContent.h"
-#include "FileSelectionModalContent.h"
+#include "NexusFileList.h"
 #include "common/modals/MessageModal.h"
 #include "common/modals/ModalManager.h"
 #include "core/api/NexusModsClient.h"
@@ -7,6 +7,7 @@
 #include "core/utils/NexusUrlParser.h"
 #include "core/utils/Theme.h"
 #include <algorithm>
+#include <QLocale>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QLabel>
@@ -35,6 +36,11 @@ NexusRegistrationModalContent::NexusRegistrationModalContent(NexusModsClient *cl
     connect(m_client, &NexusModsClient::modInfoReceived, this, &NexusRegistrationModalContent::onModInfoReceived);
     connect(m_client, &NexusModsClient::modFilesReceived, this, &NexusRegistrationModalContent::onModFilesReceived);
     connect(m_client, &NexusModsClient::errorOccurred, this, &NexusRegistrationModalContent::onError);
+    connect(m_client, &NexusModsClient::modFilesFailed, this, [this](const QString &modId, const QString &error) {
+        if (modId == m_currentModId) {
+            onError(error);
+        }
+    });
 
     connect(m_auth, &NexusModsAuth::authenticationStarted, this, &NexusRegistrationModalContent::onAuthStarted, Qt::UniqueConnection);
     connect(m_auth, &NexusModsAuth::authenticationComplete, this, &NexusRegistrationModalContent::onAuthComplete, Qt::UniqueConnection);
@@ -71,7 +77,7 @@ QWidget* NexusRegistrationModalContent::createInputPage() {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    auto *modLabel = new QLabel(tr("Registering: <b>%1</b>").arg(m_localModName), page);
+    auto *modLabel = new QLabel(tr("Registering: <b>%1</b>").arg(m_localModName.toHtmlEscaped()), page);
     modLabel->setWordWrap(true);
     modLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; }")
                            .arg(Theme::Colors::TEXT_PRIMARY));
@@ -166,6 +172,7 @@ void NexusRegistrationModalContent::onAuthenticateClicked() {
 }
 
 void NexusRegistrationModalContent::onAuthStarted(const QString &browserUrl) {
+    m_authenticateButton->setEnabled(true); // The page may be closed by accident; another click starts over.
     m_authStatusLabel->setText(tr("Opening browser for authentication...\n\nIf browser doesn't open, visit:\n%1").arg(browserUrl));
     QDesktopServices::openUrl(QUrl(browserUrl));
 }
@@ -188,62 +195,20 @@ void NexusRegistrationModalContent::onModInfoReceived(const QString &author, con
     m_client->getModFiles(m_currentModId);
 }
 
-void NexusRegistrationModalContent::onModFilesReceived(const QList<NexusFileInfo> &files) {
-    QList<NexusFileInfo> filtered;
-    for (const NexusFileInfo &file : files) {
-        if (file.categoryName.toUpper() != "ARCHIVED") {
-            filtered.append(file);
-        }
+void NexusRegistrationModalContent::onModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files) {
+    if (modId != m_currentModId) {
+        return;
     }
 
+    const QList<NexusFileInfo> filtered = selectableNexusFiles(files);
     if (filtered.isEmpty()) {
         MessageModal::warning(m_modalManager, tr("Error"), tr("No files found for this mod"));
         showInputPage();
         return;
     }
 
-    std::sort(filtered.begin(), filtered.end(), [this](const NexusFileInfo &a, const NexusFileInfo &b) {
-        auto getPriority = [](const QString &category) -> int {
-            QString cat = category.toUpper();
-            if (cat == "MAIN") return 1;
-            if (cat == "UPDATE") return 2;
-            if (cat == "OPTIONAL") return 3;
-            if (cat == "MISCELLANEOUS") return 4;
-            if (cat == "OLD_VERSION") return 5;
-            return 6;
-        };
-
-        int priorityA = getPriority(a.categoryName);
-        int priorityB = getPriority(b.categoryName);
-
-        if (priorityA != priorityB) {
-            return priorityA < priorityB;
-        }
-
-        return a.uploadedTime > b.uploadedTime;
-    });
-
-    QList<FileItem> items;
-    for (const NexusFileInfo &file : filtered) {
-        QString displayText = file.name;
-
-        if (!file.version.isEmpty()) {
-            displayText += QString(" (v%1)").arg(file.version);
-        }
-
-        if (file.sizeBytes > 0) {
-            displayText += QString(" - %1").arg(formatFileSize(file.sizeBytes));
-        }
-
-        if (!file.categoryName.isEmpty()) {
-            displayText += QString(" [%1]").arg(file.categoryName);
-        }
-
-        items.append({file.id, displayText});
-    }
-
     auto *selectionModal = new FileSelectionModalContent(
-        items,
+        nexusFileItems(filtered),
         tr("Select File - %1").arg(m_localModName),
         tr("Select the file that matches your local mod '%1':").arg(m_localModName),
         false
@@ -278,16 +243,4 @@ void NexusRegistrationModalContent::onModFilesReceived(const QList<NexusFileInfo
 void NexusRegistrationModalContent::onError(const QString &error) {
     MessageModal::warning(m_modalManager, tr("Error"), error);
     showInputPage();
-}
-
-QString NexusRegistrationModalContent::formatFileSize(qint64 bytes) const {
-    if (bytes < 1024) {
-        return QString("%1 B").arg(bytes);
-    } else if (bytes < 1024 * 1024) {
-        return QString("%1 KB").arg(bytes / 1024);
-    } else if (bytes < 1024 * 1024 * 1024) {
-        return QString("%1 MB").arg(bytes / (1024 * 1024));
-    } else {
-        return QString("%1 GB").arg(bytes / (1024 * 1024 * 1024));
-    }
 }
