@@ -1,8 +1,8 @@
 # Third-party notices
 
 TrenchKit itself is licensed under the MIT License (see `LICENSE.md`). It bundles the libraries below,
-all built from source and linked into the application. Windows builds take them from vcpkg and Linux builds
-still compile older releases, so some versions below differ per platform. Their license texts are reproduced here as their licenses require.
+all built from source by vcpkg and linked into the application. Their license texts are reproduced here as their
+licenses require.
 
 Qt is used as a shared library under its own license and is not covered here. Qt WebEngine (used for
 the in-app Nexus Mods browser) is a partial exception: it is LGPLv3-only and bundles Chromium, whose
@@ -11,7 +11,7 @@ own third-party attributions ship inside the Qt WebEngine installation itself (s
 <https://www.qt.io/blog/2021/01/26/behind-the-scenes-qt-webengine> for how Qt tracks them) rather than
 being reproduced here.
 
-## libarchive 3.8.9 (Windows), 3.7.4 (Linux)
+## libarchive 3.8.9
 
 - Used for: Reads mod and update archives (zip, rar, 7z, tar).
 - Source: <https://github.com/libarchive/libarchive>
@@ -85,11 +85,11 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## zip (kuba--/zip) 0.3.16 (Windows), 0.3.2 (Linux)
+## zip (kuba--/zip) 0.3.16
 
 - Used for: Fallback reader for .zip archives.
 - Source: <https://github.com/kuba--/zip>
-- License: MIT (0.3.16), Unlicense (0.3.2); both bundle miniz, released under the Unlicense statement below
+- License: MIT; the bundled miniz is released under the Unlicense statement below
 
 ```text
 All Rights Reserved.
@@ -142,7 +142,7 @@ THE SOFTWARE.
 */
 ```
 
-## XZ Utils (liblzma) 5.8.5 (Windows), 5.8.1 (Linux)
+## XZ Utils (liblzma) 5.8.5
 
 - Used for: LZMA/LZMA2 decoding for .7z and .tar.xz archives.
 - Source: <https://github.com/tukaani-project/xz>
@@ -164,7 +164,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## zlib 1.4 (Windows), 1.3.1 (Linux)
+## zlib 1.4
 
 - Used for: Deflate and gzip decoding for .zip and .tar.gz archives.
 - Source: <https://github.com/madler/zlib>
@@ -243,4 +243,43 @@ Julian Seward, jseward@acm.org
 bzip2/libbzip2 version 1.0.8 of 13 July 2019
 
 --------------------------------------------------------------------------
+```
+
+## Zstandard (zstd) 1.6.0
+
+- Used for: zstd decoding for .zip and .7z archives.
+- Source: <https://github.com/facebook/zstd>
+- License: BSD 3-clause (dual-licensed with GPLv2; used under BSD)
+
+```text
+BSD License
+
+For Zstandard software
+
+Copyright (c) Meta Platforms, Inc. and affiliates. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+ * Neither the name Facebook, nor Meta, nor the names of its contributors may
+   be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```

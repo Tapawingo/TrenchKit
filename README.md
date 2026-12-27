@@ -117,35 +117,36 @@ To download mods from Itch.io, you need an API key:
 - CMake 3.24+
 - Ninja
 - Python 3.9+ and Git
-- Qt 6.5+ with WebEngineWidgets, WebChannel, Positioning and WebSockets (installed by `tools/setup.py` on Windows)
+- Qt 6.5+ with WebEngineWidgets, WebChannel, Positioning and WebSockets (installed by `tools/setup.py`)
 - Platform-specific TLS libraries:
   - **Windows**: Built-in (Schannel)
   - **Linux**: OpenSSL 1.1.x or 3.x (`libssl-dev` on Debian/Ubuntu, `openssl-devel` on Fedora/RHEL)
   - **macOS**: Built-in (SecureTransport)
 
 ### 1) Install dependencies
-Windows:
-```sh
-python tools/setup.py
-```
-
-This downloads a trimmed prebuilt Qt kit (about 3.2 GB on disk) and vcpkg to the root of the current drive
-(`--qt-dir` / `--vcpkg-dir` override that) and prints two `setx` commands to run once. vcpkg builds the remaining
-libraries from `vcpkg.json` during the first configure. Run everything below from an **x64 Native Tools / Developer
-prompt for Visual Studio**, which provides the compiler, CMake and Ninja. That prompt may point `VCPKG_ROOT` at
-Visual Studio's own vcpkg; that works too.
-
-Linux:
-- Install a C++ compiler, **Ninja** and **Qt 6** with the modules above
-  (`aqt install-qt ... -m qtwebengine qtwebchannel qtpositioning qtwebsockets`)
-- Install OpenSSL development libraries, plus Qt WebEngine's runtime libraries
+**Linux only**, first install:
+- A C++ compiler, CMake, Ninja, `python3-venv`, and vcpkg's own tools (`curl zip unzip tar pkg-config`)
+- OpenSSL development libraries, plus Qt WebEngine's runtime libraries
   (on Debian/Ubuntu: `libnss3 libnspr4 libxcomposite1 libxdamage1 libxrandr2 libxtst6
   libxshmfence1 libxfixes3 libxcursor1 libgbm1 libdrm2 libpango-1.0-0 libcairo2` plus your
   distro's ALSA/ATK/CUPS packages)
 
+Then, on both platforms:
+```sh
+python tools/setup.py
+```
+
+This downloads a trimmed prebuilt Qt kit (about 3.2 GB on disk on Windows) and vcpkg, to the root of the current
+drive on Windows or your home directory on Linux (`--qt-dir` / `--vcpkg-dir` override that). It prints two variables
+to set once, `QT_ROOT_DIR` and `VCPKG_ROOT`. vcpkg builds the remaining libraries from `vcpkg.json` during the first
+configure.
+
+**Windows only:** run everything below from an **x64 Native Tools / Developer prompt for Visual Studio**, which
+provides the compiler, CMake and Ninja. That prompt may point `VCPKG_ROOT` at Visual Studio's own vcpkg; that works too.
+
 ### 2) Configure (Debug)
 ```sh
-cmake --preset windows-debug   # Linux: cmake --preset debug
+cmake --preset debug
 ```
 
 ### 3) Build
@@ -155,7 +156,7 @@ cmake --build build/debug
 
 ### 4) Configure (Release)
 ```sh
-cmake --preset windows-release   # Linux: cmake --preset release
+cmake --preset release
 ```
 
 ### 5) Build
@@ -180,10 +181,8 @@ python tools/package_release.py --build-dir build/release --require-installer
 ```
 
 ## If CMake can’t find Qt
-On Windows, check that `QT_ROOT_DIR` points at the kit (e.g. `D:\Qt\6.10.1\msvc2022_64`). On Linux, pass the kit:
-```sh
-cmake --preset debug -DCMAKE_PREFIX_PATH="</path/to/Qt>"
-```
+Check that `QT_ROOT_DIR` points at the kit (e.g. `D:\Qt\6.10.1\msvc2022_64` or `~/Qt/6.10.1/gcc_64`), then
+configure again with `cmake --fresh --preset debug`.
 
 ## Running
 Run the produced executable from the build output directory.

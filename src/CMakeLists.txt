@@ -181,7 +181,8 @@ target_link_libraries(TrenchKit
     Qt6::Concurrent
     Qt6::WebSockets
     Qt6::WebEngineWidgets
-    ${TRENCHKIT_ARCHIVE_LIBS}
+    zip::zip
+    LibArchive::LibArchive
 )
 
 target_include_directories(TrenchKit

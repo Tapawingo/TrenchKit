@@ -35,7 +35,7 @@ WebEngine (the in-app Nexus Mods browser) has no MinGW kit. Install the dependen
 
 ### Configure (Debug)
 ```sh
-cmake --preset windows-debug   # Linux: cmake --preset debug
+cmake --preset debug
 ```
 
 ### Build
@@ -45,7 +45,7 @@ cmake --build build/debug
 
 ### Configure (Release)
 ```sh
-cmake --preset windows-release   # Linux: cmake --preset release
+cmake --preset release
 ```
 
 ### Build

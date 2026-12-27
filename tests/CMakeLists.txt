@@ -38,7 +38,8 @@ target_link_libraries(tests_utilities
     Qt6::Test
     Qt6::Network
     Qt6::Concurrent
-    ${TRENCHKIT_ARCHIVE_LIBS}
+    zip::zip
+    LibArchive::LibArchive
 )
 
 add_test(NAME tests_utilities COMMAND tests_utilities)

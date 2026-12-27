@@ -9,7 +9,8 @@ Output:
 
 Qt and AppImage tools (linuxdeploy, appimagetool) are cached in a named Docker
 volume (trenchkit-qt-<version>) so subsequent builds are fast. Pass --reinstall-qt
-to force a fresh Qt install (also re-downloads AppImage tools).
+to force a fresh Qt install (also re-downloads AppImage tools). The libraries from
+vcpkg.json are cached the same way in the trenchkit-vcpkg-cache volume.
 
 Requires Docker to be installed and running.
 """
@@ -91,7 +92,8 @@ def build_package_script(qt_dir: str, version: str, appimage_name: str, zip_name
         export APPIMAGE_EXTRACT_AND_RUN=1
 
         echo "==> Configuring..."
-        cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+        cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \\
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
 
         echo "==> Building..."
         cmake --build /build
@@ -255,6 +257,7 @@ def main() -> int:
     run([
         "docker", "run", "--rm",
         "-v", f"{qt_volume}:/qt:ro",
+        "-v", "trenchkit-vcpkg-cache:/root/.cache/vcpkg",
         "-v", f"{project_root}:/src:ro",
         "-v", f"{dist_dir}:/dist",
         IMAGE_TAG,
