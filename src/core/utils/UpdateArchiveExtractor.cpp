@@ -3,7 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <zip.h>
+#include <zip/zip.h>
 #include <archive.h>
 #include <archive_entry.h>
 

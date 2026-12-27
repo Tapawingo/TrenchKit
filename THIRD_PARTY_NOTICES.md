@@ -1,8 +1,8 @@
 # Third-party notices
 
 TrenchKit itself is licensed under the MIT License (see `LICENSE.md`). It bundles the libraries below,
-all built from source: libarchive, XZ Utils, zlib and bzip2 are linked into the application, and the
-zip library ships as `libzip.dll`. Their license texts are reproduced here as their licenses require.
+all built from source and linked into the application. Windows builds take them from vcpkg and Linux builds
+still compile older releases, so some versions below differ per platform. Their license texts are reproduced here as their licenses require.
 
 Qt is used as a shared library under its own license and is not covered here. Qt WebEngine (used for
 the in-app Nexus Mods browser) is a partial exception: it is LGPLv3-only and bundles Chromium, whose
@@ -11,7 +11,7 @@ own third-party attributions ship inside the Qt WebEngine installation itself (s
 <https://www.qt.io/blog/2021/01/26/behind-the-scenes-qt-webengine> for how Qt tracks them) rather than
 being reproduced here.
 
-## libarchive 3.7.4
+## libarchive 3.8.9 (Windows), 3.7.4 (Linux)
 
 - Used for: Reads mod and update archives (zip, rar, 7z, tar).
 - Source: <https://github.com/libarchive/libarchive>
@@ -85,11 +85,33 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## zip (kuba--/zip) 0.3.2
+## zip (kuba--/zip) 0.3.16 (Windows), 0.3.2 (Linux)
 
 - Used for: Fallback reader for .zip archives.
 - Source: <https://github.com/kuba--/zip>
-- License: Unlicense (public domain)
+- License: MIT (0.3.16), Unlicense (0.3.2); both bundle miniz, released under the Unlicense statement below
+
+```text
+All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
 
 ```text
 /*
@@ -120,7 +142,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 */
 ```
 
-## XZ Utils (liblzma) 5.8.1
+## XZ Utils (liblzma) 5.8.5 (Windows), 5.8.1 (Linux)
 
 - Used for: LZMA/LZMA2 decoding for .7z and .tar.xz archives.
 - Source: <https://github.com/tukaani-project/xz>
@@ -142,7 +164,7 @@ NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## zlib 1.3.1
+## zlib 1.4 (Windows), 1.3.1 (Linux)
 
 - Used for: Deflate and gzip decoding for .zip and .tar.gz archives.
 - Source: <https://github.com/madler/zlib>
@@ -151,7 +173,7 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ```text
 Copyright notice:
 
- (C) 1995-2022 Jean-loup Gailly and Mark Adler
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages

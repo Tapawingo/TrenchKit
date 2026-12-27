@@ -30,12 +30,12 @@ If it touches packaging/licensing-sensitive areas (Qt modules, deployment, bundl
 ## Build instructions (Ninja)
 
 Build with **MSVC** (Windows) or **gcc**/**clang** (Linux/macOS); MinGW can't build TrenchKit since Qt
-WebEngine (the in-app Nexus Mods browser) has no MinGW kit. Your Qt install needs the
-**WebEngineWidgets**, **WebChannel** and **Positioning** modules alongside the usual ones.
+WebEngine (the in-app Nexus Mods browser) has no MinGW kit. Install the dependencies first, as described in
+[README.md](README.md#1-install-dependencies).
 
 ### Configure (Debug)
 ```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --preset windows-debug   # Linux: cmake --preset debug
 ```
 
 ### Build
@@ -45,7 +45,7 @@ cmake --build build/debug
 
 ### Configure (Release)
 ```sh
-cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --preset windows-release   # Linux: cmake --preset release
 ```
 
 ### Build
@@ -62,25 +62,7 @@ With Inno Setup 6 installed, this generates both the portable zip and the Window
 Use `--require-installer` when you want packaging to fail instead of silently skipping the installer.
 
 ## If Qt isn’t found
-Prefer one of these approaches:
-
-### `CMAKE_PREFIX_PATH`
-```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_PREFIX_PATH="</path/to/Qt>"
-```
-
-### `Qt6_DIR`
-```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DQt6_DIR="</path/to/Qt>/lib/cmake/Qt6"
-```
-
-### vcpkg toolchain
-```sh
-cmake -S . -B build/debug -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DCMAKE_TOOLCHAIN_FILE="</path/to/vcpkg>/scripts/buildsystems/vcpkg.cmake"
-```
+See [README.md](README.md#if-cmake-cant-find-qt).
 
 ## Code style
 - Keep it consistent with existing code

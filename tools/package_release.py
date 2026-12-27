@@ -72,10 +72,6 @@ def stage_release_payload(build_dir: Path, staging_dir: Path, notices_file: Path
         raise RuntimeError(f"Missing third-party license notices: {notices_file}")
     shutil.copy2(notices_file, staging_dir / notices_file.name)
 
-    zip_dll = build_dir / "_deps" / "zip-build" / "libzip.dll"
-    if zip_dll.exists():
-        shutil.copy2(zip_dll, staging_dir / zip_dll.name)
-
     for plugin_dir in QT_PLUGIN_DIRS:
         copy_tree(build_dir / plugin_dir, staging_dir / plugin_dir)
 

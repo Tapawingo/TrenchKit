@@ -25,8 +25,6 @@ qt_add_executable(tests_utilities
 target_include_directories(tests_utilities
   PRIVATE
     ${CMAKE_SOURCE_DIR}/src
-    ${CMAKE_BINARY_DIR}/_deps/zip-src/src
-    ${CMAKE_BINARY_DIR}/_deps/libarchive-src/libarchive/.
 )
 
 target_compile_definitions(tests_utilities
@@ -40,24 +38,12 @@ target_link_libraries(tests_utilities
     Qt6::Test
     Qt6::Network
     Qt6::Concurrent
-    zip
-    archive_static
+    ${TRENCHKIT_ARCHIVE_LIBS}
 )
 
 add_test(NAME tests_utilities COMMAND tests_utilities)
 
 if(WIN32)
-  # Copy zip DLL if it exists
-  set(ZIP_DLL_PATH "${CMAKE_BINARY_DIR}/_deps/zip-build/libzip.dll")
-  if(EXISTS "${ZIP_DLL_PATH}")
-    add_custom_command(TARGET tests_utilities POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${ZIP_DLL_PATH}"
-        $<TARGET_FILE_DIR:tests_utilities>
-      COMMENT "Copying libzip.dll for tests_utilities"
-    )
-  endif()
-
   foreach(QT_TEST_TARGET
           Qt6::Core
           Qt6::Test
@@ -70,27 +56,6 @@ if(WIN32)
       COMMENT "Copying $<TARGET_FILE_NAME:${QT_TEST_TARGET}> for tests_utilities"
     )
   endforeach()
-
-  if(MINGW)
-    get_filename_component(MINGW_BIN_DIR ${CMAKE_CXX_COMPILER} DIRECTORY)
-    set(MINGW_DLLS "")
-    foreach(MINGW_DLL_NAME
-            libgcc_s_seh-1.dll
-            libstdc++-6.dll
-            libwinpthread-1.dll)
-      if(EXISTS "${MINGW_BIN_DIR}/${MINGW_DLL_NAME}")
-        list(APPEND MINGW_DLLS "${MINGW_BIN_DIR}/${MINGW_DLL_NAME}")
-      endif()
-    endforeach()
-    if(MINGW_DLLS)
-      add_custom_command(TARGET tests_utilities POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          ${MINGW_DLLS}
-          $<TARGET_FILE_DIR:tests_utilities>
-        COMMENT "Copying MinGW runtime DLLs for tests_utilities"
-      )
-    endif()
-  endif()
 endif()
 
 qt_add_executable(tests_mod_manifest
