@@ -32,7 +32,6 @@ public:
         QString preRelease; ///< Pre-release label (e.g. "alpha", "rc.1"); empty for stable releases.
 
         bool isNull() const { return major == 0 && minor == 0 && patch == 0 && preRelease.isEmpty(); }
-        bool isPreRelease() const { return !preRelease.isEmpty(); }
 
         QString toString() const;
         /**
@@ -53,7 +52,7 @@ public:
         QString name;
         QUrl downloadUrl;
         qint64 sizeBytes = -1; ///< -1 if not reported by the API.
-        QString contentType;
+        QByteArray sha256; ///< Empty if not reported by the API.
     };
 
     /**
@@ -63,8 +62,6 @@ public:
         QString tagName;
         QString name;
         QString body;        ///< Release notes in Markdown.
-        QUrl htmlUrl;
-        QDateTime publishedAt;
         QList<Asset> assets;
         bool prerelease = false;
         bool draft = false;
@@ -121,15 +118,20 @@ signals:
      */
     void downloadFinished(QString savePath);
     void errorOccurred(QString message);
+    /// Another repository or channel is used from now on, so a release found before no longer counts.
+    void sourceChanged();
 
 private:
     QNetworkRequest makeRequest(const QUrl& url) const;
+    /// Asks for the latest release, or for the whole list; falls back to the list if there is no latest one.
+    void requestReleases(bool wholeList);
     void handleReleaseJson(const QByteArray& json);
     void startDownload(bool allowResume, bool forceRestart);
     void restartDownloadFromScratch();
-    QString formatNetworkError(const QString& context,
-                               QNetworkReply* reply,
-                               const QByteArray& body) const;
+    /// Reports the file as finished if its checksum is right.
+    void finishDownload();
+    /// Stops the download, deletes the unusable file and reports @p message.
+    void failDownload(const QString &message);
 
     QFile m_downloadFile;
     qint64 m_resumeFrom = 0;

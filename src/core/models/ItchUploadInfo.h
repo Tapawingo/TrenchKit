@@ -17,8 +17,9 @@ struct ItchUploadInfo {
     QString filename;     ///< Original filename of the upload.
     QString displayName;  ///< Human-readable name (may be empty; fall back to @c filename).
     qint64 sizeBytes = -1; ///< File size in bytes; -1 if unknown.
-    QDateTime createdAt;  ///< When the upload was first published.
-    QDateTime updatedAt;  ///< When the upload was last replaced; use @c createdAt if invalid.
+    /// When the file was uploaded. A new version is always a new upload; the site's updated_at also changes
+    /// when the author only renames or reorders files, so it is not used.
+    QDateTime createdAt;
 
     /**
      * @brief Deserializes from an itch.io API JSON object.

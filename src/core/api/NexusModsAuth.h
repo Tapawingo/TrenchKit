@@ -25,9 +25,10 @@ public:
 public slots:
     /**
      * @brief Opens the WebSocket connection and emits @c authenticationStarted with the approval URL.
+     *
+     * Drops an attempt that is still waiting for the user.
      */
     void startAuthentication();
-    void cancelAuthentication();
 
 signals:
     /**
@@ -39,7 +40,6 @@ signals:
      */
     void authenticationComplete(QString apiKey);
     void authenticationFailed(QString error);
-    void authenticationCancelled();
 
 private slots:
     void onConnected();

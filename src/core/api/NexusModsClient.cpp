@@ -1,5 +1,6 @@
 #include "NexusModsClient.h"
 #include "core/utils/AbortReply.h"
+#include "core/utils/NetworkError.h"
 #include <QSettings>
 #include <QNetworkRequest>
 #include <QUrlQuery>
@@ -11,6 +12,9 @@
 NexusModsClient::NexusModsClient(QObject *parent)
     : QObject(parent)
 {
+    connect(&m_download, &FileDownload::progress, this, &NexusModsClient::downloadProgress);
+    connect(&m_download, &FileDownload::finished, this, &NexusModsClient::downloadFinished);
+    connect(&m_download, &FileDownload::failed, this, &NexusModsClient::errorOccurred);
     loadApiKey();
 }
 
@@ -58,8 +62,6 @@ void NexusModsClient::getModInfo(const QString &modId) {
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
-        handleRateLimitHeaders(reply);
-
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
                 clearApiKey();
@@ -96,15 +98,8 @@ void NexusModsClient::getModFiles(const QString &modId) {
     QNetworkReply *reply = m_nam.get(makeRequest(url));
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, modId]() {
-        const auto fail = [this, &modId](const QString &message) {
-            emit modFilesFailed(modId, message);
-            emit errorOccurred(message);
-        };
-
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-
-        handleRateLimitHeaders(reply);
 
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
@@ -187,8 +182,6 @@ void NexusModsClient::getDownloadLink(const QString &modId, const QString &fileI
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
-        handleRateLimitHeaders(reply);
-
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401) {
                 clearApiKey();
@@ -234,63 +227,15 @@ void NexusModsClient::getDownloadLink(const QString &modId, const QString &fileI
 }
 
 void NexusModsClient::downloadFile(const QUrl &url, const QString &savePath) {
-    cancelDownload();
-
-    m_downloadFile.setFileName(savePath);
-    if (!m_downloadFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        emit errorOccurred(QStringLiteral("Failed to open file for writing: ") + savePath);
-        return;
-    }
-
+    // Not makeRequest(): the key must not go to the file server.
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("TrenchKit/1.0.1"));
-
-    m_downloadReply = m_nam.get(request);
-
-    connect(m_downloadReply, &QNetworkReply::downloadProgress, this, [this](qint64 received, qint64 total) {
-        emit downloadProgress(received, total);
-    });
-
-    connect(m_downloadReply, &QNetworkReply::readyRead, this, [this]() {
-        if (!m_downloadReply || !m_downloadFile.isOpen()) {
-            return;
-        }
-        m_downloadFile.write(m_downloadReply->readAll());
-    });
-
-    connect(m_downloadReply, &QNetworkReply::finished, this, [this, savePath]() {
-        if (!m_downloadReply) {
-            return;
-        }
-
-        QNetworkReply *reply = m_downloadReply;
-        m_downloadReply = nullptr;
-
-        if (m_downloadFile.isOpen()) {
-            m_downloadFile.write(reply->readAll());
-            m_downloadFile.close();
-        }
-
-        if (reply->error() != QNetworkReply::NoError) {
-            emit errorOccurred(formatNetworkError(QStringLiteral("Download failed"), reply, QByteArray()));
-            QFile::remove(savePath);
-            reply->deleteLater();
-            return;
-        }
-
-        emit downloadFinished(savePath);
-        reply->deleteLater();
-    });
+    request.setTransferTimeout(30000);
+    m_download.start(m_nam, request, savePath);
 }
 
 void NexusModsClient::cancelDownload() {
-    abortReply(m_downloadReply, this);
-
-    if (m_downloadFile.isOpen()) {
-        QString path = m_downloadFile.fileName();
-        m_downloadFile.close();
-        QFile::remove(path);
-    }
+    m_download.cancel();
 }
 
 QNetworkRequest NexusModsClient::makeRequest(const QUrl &url) const {
@@ -299,50 +244,4 @@ QNetworkRequest NexusModsClient::makeRequest(const QUrl &url) const {
     request.setRawHeader("apikey", m_apiKey.toUtf8());
     request.setTransferTimeout(30000);
     return request;
-}
-
-QString NexusModsClient::formatNetworkError(const QString &context,
-                                           QNetworkReply *reply,
-                                           const QByteArray &body) const {
-    QStringList parts;
-    parts << context;
-
-    if (reply) {
-        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (httpStatus > 0) {
-            parts << QStringLiteral("HTTP %1").arg(httpStatus);
-        }
-
-        const QString err = reply->errorString().trimmed();
-        if (!err.isEmpty()) {
-            parts << err;
-        }
-    }
-
-    const QString snippet = QString::fromUtf8(body.left(200)).trimmed();
-    if (!snippet.isEmpty()) {
-        QString cleaned = snippet;
-        cleaned.replace('\n', ' ');
-        cleaned.replace('\r', ' ');
-        parts << QStringLiteral("Response: %1").arg(cleaned);
-    }
-
-    return parts.join(QStringLiteral(" - "));
-}
-
-void NexusModsClient::handleRateLimitHeaders(QNetworkReply *reply) {
-    if (!reply) {
-        return;
-    }
-
-    const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    if (httpStatus == 429) {
-        bool ok = false;
-        int resetTime = reply->rawHeader("X-RL-Daily-Reset").toInt(&ok);
-        if (ok) {
-            emit rateLimitExceeded(resetTime);
-        } else {
-            emit rateLimitExceeded(3600);
-        }
-    }
 }

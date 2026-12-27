@@ -13,7 +13,6 @@
 
 class QEvent;
 class ItchClient;
-class ItchAuth;
 class ModalManager;
 class QPlainTextEdit;
 class QLineEdit;
@@ -46,20 +45,10 @@ class ItchDownloadModalContent : public BaseModalContent {
 
 public:
     explicit ItchDownloadModalContent(ItchClient *client,
-                                     ItchAuth *auth,
                                      ModalManager *modalManager,
                                      QWidget *parent = nullptr);
 
-    QString getDownloadedFilePath() const { return m_downloadedPath; }
-    QStringList getDownloadedFilePaths() const { return m_downloadedPaths; }
-    QString getGameId() const { return m_currentGameId; }
-    QString getGameTitle() const { return m_gameTitle; }
-    QString getAuthor() const { return m_author; }
-    QList<ItchUploadInfo> getDownloadedUploads() const { return m_pendingUploads; }
     QList<ItchDownloadResult> getDownloadResults() const { return m_results; }
-
-signals:
-    void downloadComplete(QString filePath);
 
 private slots:
     void onDownloadClicked();
@@ -92,15 +81,17 @@ private:
     void showInputPage();
     void showAuthPage();
     void showDownloadPage();
+    /// True while no queue is running here; signals then belong to another user of the shared client.
+    bool isIdle() const { return m_currentGameIndex >= m_pendingGames.size(); }
+    void startQueue();
     void startDownloadProcess();
     void startNextDownload();
+    void startNextFile();
     void startNextGame();
     QString generateTempPath(const QString &fileName) const;
     void updateFooterButtons();
-    QString formatFileSize(qint64 bytes) const;
 
     ItchClient *m_client;
-    ItchAuth *m_auth;
     ModalManager *m_modalManager;
 
     QStackedWidget *m_stack;
@@ -115,8 +106,6 @@ private:
     QLabel *m_authTitleLabel;
     QLabel *m_authInstructionLabel;
 
-    QString m_downloadedPath;
-    QStringList m_downloadedPaths;
     QString m_currentGameId;
     QString m_currentUploadId;
     QString m_gameTitle;
@@ -127,6 +116,7 @@ private:
     QList<PendingGame> m_pendingGames;
     int m_currentGameIndex = 0;
     QList<ItchDownloadResult> m_results;
+    QStringList m_errors; ///< One line per failed download, shown when the queue is done.
 
     QList<ItchUploadInfo> m_pendingUploads;
     int m_currentDownloadIndex = 0;

@@ -134,6 +134,43 @@ QByteArray buildCompressedPak(const QString &filePath, const QByteArray &fileDat
     return pakData;
 }
 
+/// A pak of version 7 or 8 whose manifest does not start at offset 0. @p names is 0, 4 or 5 (footer of version 8).
+QByteArray buildNewerPak(bool compressed, int names, const QByteArray &fileData, quint64 falseBlockEnd = 0) {
+    QByteArray pakData(100, 'x');
+    QDataStream s(&pakData, QIODevice::Append);
+    s.setByteOrder(QDataStream::LittleEndian);
+    const quint64 entryOffset = pakData.size();
+    const QByteArray stored = compressed ? qCompress(fileData).mid(4) : fileData;
+    const quint64 end = 200 + stored.size();
+
+    const auto writeEntry = [&](quint64 offset) {
+        s << offset << quint64(stored.size()) << quint64(fileData.size());
+        names == 4 ? s << quint8(compressed) : s << quint32(compressed);
+        for (int i = 0; i < 20; ++i)
+            s << quint8(0);
+        if (compressed)
+            s << quint32(1) << quint64(200) << (falseBlockEnd ? falseBlockEnd : end); // Counted from the entry.
+        s << quint8(0) << quint32(compressed ? 65536 : 0);
+    };
+    writeEntry(0);
+    if (compressed)
+        pakData.append(QByteArray(entryOffset + 200 - pakData.size(), 'x'));
+    pakData.append(stored);
+
+    const quint64 indexOffset = pakData.size();
+    s.device()->seek(indexOffset);
+    writeString(s, QStringLiteral("../../../"));
+    s << quint32(1);
+    writeString(s, QStringLiteral("War/Mod/Manifest.xml"));
+    writeEntry(entryOffset);
+    const quint64 indexSize = pakData.size() - indexOffset;
+    s << quint32(0x5A6F12E1) << quint32(names ? 8 : 7) << indexOffset << indexSize;
+    pakData.append(QByteArray(20, '\0'));
+    if (names)
+        pakData.append(QByteArray("Zlib").leftJustified(names * 32, '\0'));
+    return pakData;
+}
+
 } // anonymous namespace
 
 class TestModManifest : public QObject {
@@ -161,7 +198,44 @@ private slots:
     void readManifest_uncompressed();
     void readManifest_compressed();
     void readManifest_parsesAllFields();
+    void newerPaks_data();
+    void newerPaks();
+    void falseBlockSizeIsRejected();
 };
+
+void TestModManifest::newerPaks_data() {
+    QTest::addColumn<bool>("compressed");
+    QTest::addColumn<int>("names");
+    for (const bool compressed : {false, true}) {
+        for (const int names : {0, 4, 5}) {
+            QTest::addRow("%d names, compressed %d", names, compressed) << compressed << names;
+        }
+    }
+}
+
+void TestModManifest::newerPaks() {
+    QFETCH(bool, compressed);
+    QFETCH(int, names);
+    const QString path = writeTempPak(buildNewerPak(compressed, names, kTestManifestXml), QStringLiteral("newer.pak"));
+
+    QString error;
+    QVERIFY2(PakFileReader::hasPakFooter(path, &error), qPrintable(error));
+    const PakFileReader::ParseResult index = PakFileReader::extractFilePaths(path);
+    QVERIFY2(index.success, qPrintable(index.error));
+    QCOMPARE(index.filePaths, QStringList{"War/Mod/Manifest.xml"});
+    QByteArray data;
+    QVERIFY2(PakFileReader::extractFile(path, {QStringLiteral("Mod/Manifest.xml")}, &data, &error), qPrintable(error));
+    QCOMPARE(data, kTestManifestXml);
+}
+
+void TestModManifest::falseBlockSizeIsRejected() {
+    // Used to ask for that much memory, which ended the program.
+    for (const quint64 end : {quint64(1) << 42, quint64(1), ~quint64(0)}) {
+        const QString path = writeTempPak(buildNewerPak(true, 5, kTestManifestXml, end), QStringLiteral("false.pak"));
+        QByteArray data;
+        QVERIFY(!PakFileReader::extractFile(path, {QStringLiteral("Mod/Manifest.xml")}, &data));
+    }
+}
 
 void TestModManifest::extractFilePaths_uncompressed() {
     QByteArray pak = buildUncompressedPak(QStringLiteral("War/Mod/Manifest.xml"), kTestManifestXml);

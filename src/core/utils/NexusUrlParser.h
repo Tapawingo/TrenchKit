@@ -24,8 +24,6 @@ public:
         QString modId;      ///< Numeric mod ID as a string.
         QString fileId;     ///< Numeric file ID; may be empty if not present in the URL.
         QString error;      ///< Human-readable parse error when @c isValid is false.
-
-        bool hasFileId() const { return !fileId.isEmpty(); }
     };
 
     /**

@@ -13,6 +13,7 @@
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
+#include <QPointer>
 #include <QTimer>
 #include <QUrl>
 
@@ -47,6 +48,7 @@ ModUpdateModalContent::ModUpdateModalContent(const ModInfo &mod,
 
 void ModUpdateModalContent::setupUi() {
     m_titleLabel = new QLabel(tr("Updating: %1").arg(m_mod.name), this);
+    m_titleLabel->setTextFormat(Qt::PlainText);
     m_titleLabel->setWordWrap(true);
     m_titleLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; font-weight: bold; }")
                                .arg(Theme::Colors::TEXT_SECONDARY));
@@ -58,6 +60,7 @@ void ModUpdateModalContent::setupUi() {
                                this);
     m_versionLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 12px; }")
                                  .arg(Theme::Colors::TEXT_SECONDARY));
+    m_versionLabel->setVisible(!m_updateInfo.availableVersion.isEmpty());
     bodyLayout()->addWidget(m_versionLabel);
 
     m_progressBar = new QProgressBar(this);
@@ -111,23 +114,17 @@ void ModUpdateModalContent::onDownloadProgress(qint64 received, qint64 total) {
 }
 
 void ModUpdateModalContent::onDownloadFinished(const QString &savePath) {
-    installFile(savePath, true);
-}
-
-void ModUpdateModalContent::installFile(const QString &filePath, bool deleteWhenDone) {
-    m_downloadedPath = filePath;
     m_statusLabel->setText(tr("Installing update..."));
     m_progressBar->setRange(0, 0);
 
-    m_installToken = m_modManager->replaceModFromFile(m_mod.id, filePath,
+    // The manager is the context, so the download is also deleted when this dialog is closed first.
+    m_installToken = m_modManager->replaceModFromFile(m_mod.id, savePath,
                                      m_updateInfo.availableVersion,
                                      m_updateInfo.availableFileId,
-                                     QDateTime(), this,
-                                     [this, filePath, deleteWhenDone](bool installed) {
-        if (deleteWhenDone) {
-            QFile::remove(filePath);
-        }
-        if (m_cancelled) {
+                                     QDateTime(), m_modManager,
+                                     [this, self = QPointer(this), savePath](bool installed) {
+        QFile::remove(savePath);
+        if (!self || m_cancelled) {
             return;
         }
         m_progressBar->setRange(0, 100);
@@ -141,10 +138,14 @@ void ModUpdateModalContent::installFile(const QString &filePath, bool deleteWhen
 
         m_statusLabel->setText(tr("Update complete!"));
         MessageModal::information(m_modalManager, tr("Success"),
-                                 tr("Mod updated successfully to version %1")
-                                     .arg(m_updateInfo.availableVersion));
+                                 m_updateInfo.availableVersion.isEmpty()
+                                     ? tr("Mod updated successfully!")
+                                     : tr("Mod updated successfully to version %1").arg(m_updateInfo.availableVersion));
         accept();
     });
+    if (m_installToken) {
+        connect(this, &QObject::destroyed, m_modManager, [token = m_installToken]() { token->cancel(); });
+    }
 }
 
 void ModUpdateModalContent::onError(const QString &error) {

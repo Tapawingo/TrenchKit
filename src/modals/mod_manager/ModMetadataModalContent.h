@@ -31,7 +31,8 @@ public:
 private:
     void setupUi(const ModInfo &mod);
 
-    QString m_modId;
+    ModInfo m_original;
+    QDateTime m_shownUploadDate;
     QLineEdit *m_nameEdit;
     QLineEdit *m_fileNameEdit;
     QTextEdit *m_descriptionEdit;
@@ -44,11 +45,6 @@ private:
     QLineEdit *m_authorEdit;
     QDateTimeEdit *m_installDateEdit;
     QDateTimeEdit *m_uploadDateEdit;
-
-    int m_priority;
-    bool m_enabled;
-    QString m_numberedFileName;
-    QString m_itchUrl;
 };
 
 #endif // MODMETADATAMODALCONTENT_H

@@ -21,6 +21,7 @@ ConflictResolutionModalContent::ConflictResolutionModalContent(const ModInfo &in
 
 void ConflictResolutionModalContent::setupUi() {
     auto *label = new QLabel(buildMessage(), this);
+    label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     label->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; }")
                             .arg(Theme::Colors::TEXT_SECONDARY));

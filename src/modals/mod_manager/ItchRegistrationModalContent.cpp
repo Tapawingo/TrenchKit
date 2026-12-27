@@ -1,9 +1,8 @@
 #include "ItchRegistrationModalContent.h"
-#include "FileSelectionModalContent.h"
+#include "ItchUploadList.h"
 #include "common/modals/MessageModal.h"
 #include "common/modals/ModalManager.h"
 #include "core/api/ItchClient.h"
-#include "core/api/ItchAuth.h"
 #include "core/utils/ItchUrlParser.h"
 #include "core/utils/Theme.h"
 #include <algorithm>
@@ -17,14 +16,12 @@
 #include <QTimer>
 
 ItchRegistrationModalContent::ItchRegistrationModalContent(ItchClient *client,
-                                                           ItchAuth *auth,
                                                            ModalManager *modalManager,
                                                            const QString &modId,
                                                            const QString &modName,
                                                            QWidget *parent)
     : BaseModalContent(parent)
     , m_client(client)
-    , m_auth(auth)
     , m_modalManager(modalManager)
     , m_localModId(modId)
     , m_localModName(modName)
@@ -73,7 +70,7 @@ QWidget* ItchRegistrationModalContent::createInputPage() {
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    auto *modLabel = new QLabel(tr("Registering: <b>%1</b>").arg(m_localModName), page);
+    auto *modLabel = new QLabel(tr("Registering: <b>%1</b>").arg(m_localModName.toHtmlEscaped()), page);
     modLabel->setWordWrap(true);
     modLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; }")
                            .arg(Theme::Colors::TEXT_PRIMARY));
@@ -110,12 +107,6 @@ QWidget* ItchRegistrationModalContent::createAuthPage() {
     m_authStatusLabel->setTextFormat(Qt::RichText);
     m_authStatusLabel->setOpenExternalLinks(true);
     m_authStatusLabel->setWordWrap(true);
-    m_authStatusLabel->setText(
-        tr("To access itch.io, you need an API key.<br><br>"
-        "1. Visit <a href='https://itch.io/user/settings/api-keys'>https://itch.io/user/settings/api-keys</a><br>"
-        "2. Click \"Generate new API key\"<br>"
-        "3. Copy the key and paste it below:")
-    );
     m_authStatusLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 12px; }")
                                     .arg(Theme::Colors::TEXT_SECONDARY));
     layout->addWidget(m_authStatusLabel);
@@ -137,6 +128,13 @@ void ItchRegistrationModalContent::showInputPage() {
 }
 
 void ItchRegistrationModalContent::showAuthPage() {
+    m_authenticateButton->setEnabled(true); // The last key may have been refused.
+    m_authStatusLabel->setText(
+        tr("To access itch.io, you need an API key.<br><br>"
+        "1. Visit <a href='https://itch.io/user/settings/api-keys'>https://itch.io/user/settings/api-keys</a><br>"
+        "2. Click \"Generate new API key\"<br>"
+        "3. Copy the key and paste it below:")
+    );
     m_stack->setCurrentIndex(AuthPage);
     updateFooterButtons();
 }
@@ -192,19 +190,6 @@ void ItchRegistrationModalContent::onAuthenticateClicked() {
     });
 }
 
-void ItchRegistrationModalContent::onAuthStarted(const QString &browserUrl) {
-    Q_UNUSED(browserUrl);
-}
-
-void ItchRegistrationModalContent::onAuthComplete(const QString &apiKey) {
-    Q_UNUSED(apiKey);
-}
-
-void ItchRegistrationModalContent::onAuthFailed(const QString &error) {
-    m_authStatusLabel->setText(tr("Authentication failed: %1").arg(error));
-    m_authenticateButton->setEnabled(true);
-}
-
 void ItchRegistrationModalContent::onGameInfoReceived(const QString &gameId, const QString &, const QString &author) {
     m_currentGameId = gameId;
     m_author = author;
@@ -228,27 +213,8 @@ void ItchRegistrationModalContent::onUploadsReceived(const QString &gameId, cons
         return a.createdAt > b.createdAt;
     });
 
-    QList<FileItem> items;
-    for (const ItchUploadInfo &upload : sorted) {
-        QString displayText = upload.filename;
-
-        if (!upload.displayName.isEmpty()) {
-            displayText = upload.displayName + QString(" (%1)").arg(upload.filename);
-        }
-
-        if (upload.sizeBytes > 0) {
-            displayText += QString(" - %1").arg(formatFileSize(upload.sizeBytes));
-        }
-
-        if (upload.createdAt.isValid()) {
-            displayText += QString(" [%1]").arg(upload.createdAt.toString("yyyy-MM-dd"));
-        }
-
-        items.append({upload.id, displayText});
-    }
-
     auto *selectionModal = new FileSelectionModalContent(
-        items,
+        itchUploadItems(sorted),
         tr("Select Upload - %1").arg(m_localModName),
         tr("Select the upload that matches your local mod '%1':").arg(m_localModName),
         false
@@ -283,16 +249,4 @@ void ItchRegistrationModalContent::onUploadsReceived(const QString &gameId, cons
 void ItchRegistrationModalContent::onError(const QString &error) {
     MessageModal::warning(m_modalManager, tr("Error"), error);
     showInputPage();
-}
-
-QString ItchRegistrationModalContent::formatFileSize(qint64 bytes) const {
-    if (bytes < 1024) {
-        return QString("%1 B").arg(bytes);
-    } else if (bytes < 1024 * 1024) {
-        return QString("%1 KB").arg(bytes / 1024);
-    } else if (bytes < 1024 * 1024 * 1024) {
-        return QString("%1 MB").arg(bytes / (1024 * 1024));
-    } else {
-        return QString("%1 GB").arg(bytes / (1024 * 1024 * 1024));
-    }
 }

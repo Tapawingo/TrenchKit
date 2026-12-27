@@ -6,7 +6,6 @@
 #define MODUPDATEINFO_H
 
 #include <QString>
-#include <QDateTime>
 
 /**
  * @brief Cached result of a NexusMods update check.
@@ -18,7 +17,6 @@ struct ModUpdateInfo {
     QString currentVersion;   ///< Version string from ModInfo at check time.
     QString availableVersion; ///< Latest version string found on NexusMods.
     QString availableFileId;  ///< NexusMods file ID of the latest available file.
-    QDateTime lastChecked;
     bool updateAvailable = false;
 
     ModUpdateInfo() = default;
@@ -32,7 +30,6 @@ struct ModUpdateInfo {
         , currentVersion(current)
         , availableVersion(available)
         , availableFileId(fileId)
-        , lastChecked(QDateTime::currentDateTime())
         , updateAvailable(true)
     {}
 };

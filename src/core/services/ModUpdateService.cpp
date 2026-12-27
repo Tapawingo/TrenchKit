@@ -4,6 +4,8 @@
 #include "core/models/NexusFileInfo.h"
 #include <QVersionNumber>
 #include <QDebug>
+#include <QSet>
+#include <algorithm>
 
 ModUpdateService::ModUpdateService(ModManager *modManager,
                                    NexusModsClient *nexusClient,
@@ -29,6 +31,10 @@ ModUpdateInfo ModUpdateService::getUpdateInfo(const QString &modId) const {
     return m_updateCache.value(modId);
 }
 
+void ModUpdateService::clearUpdateForMod(const QString &modId) {
+    m_updateCache.remove(modId);
+}
+
 void ModUpdateService::checkAllModsForUpdates() {
     if (m_isChecking) {
         qDebug() << "Update check already in progress";
@@ -44,10 +50,11 @@ void ModUpdateService::checkAllModsForUpdates() {
     m_modsToCheck.clear();
     m_currentModIndex = 0;
     m_updatesFound = 0;
+    m_lastError.clear();
 
     QList<ModInfo> allMods = m_modManager->getMods();
     for (const ModInfo &mod : allMods) {
-        if (!mod.nexusModId.isEmpty() && !mod.nexusFileId.isEmpty() && !mod.version.isEmpty()) {
+        if (!mod.nexusModId.isEmpty() && !mod.nexusFileId.isEmpty()) {
             m_modsToCheck.append(mod);
         }
     }
@@ -60,38 +67,15 @@ void ModUpdateService::checkAllModsForUpdates() {
     }
 
     m_isChecking = true;
-    emit checkStarted();
     emit checkProgress(0, m_totalMods);
 
     processNextMod();
 }
 
-void ModUpdateService::checkModForUpdate(const QString &modId) {
-    if (!m_modManager || !m_nexusClient) {
-        return;
-    }
-
-    ModInfo mod = m_modManager->getMod(modId);
-    if (mod.id.isEmpty() || mod.nexusModId.isEmpty() || mod.version.isEmpty()) {
-        return;
-    }
-
-    m_nexusClient->getModFiles(mod.nexusModId);
-}
-
-void ModUpdateService::cancelCheck() {
-    m_isChecking = false;
-    m_rateLimitTimer.stop();
-    m_modsToCheck.clear();
-    m_currentModIndex = 0;
-    qDebug() << "Update check cancelled";
-}
-
 void ModUpdateService::processNextMod() {
     if (!m_isChecking || m_currentModIndex >= m_modsToCheck.size()) {
         if (m_isChecking) {
-            m_isChecking = false;
-            emit checkComplete(m_updatesFound);
+            finishCheck();
             qDebug() << "Update check complete. Found" << m_updatesFound << "updates";
         }
         return;
@@ -102,6 +86,14 @@ void ModUpdateService::processNextMod() {
 
     qDebug() << "Checking for updates:" << mod.name << "version" << mod.version;
     m_nexusClient->getModFiles(mod.nexusModId);
+}
+
+void ModUpdateService::finishCheck() {
+    m_isChecking = false;
+    if (!m_lastError.isEmpty()) {
+        emit errorOccurred(m_lastError);
+    }
+    emit checkComplete(m_updatesFound);
 }
 
 bool ModUpdateService::isCurrentRequest(const QString &modId) const {
@@ -125,7 +117,7 @@ void ModUpdateService::onModFilesReceived(const QString &modId, const QList<Nexu
     bool isExplicitUpdate = false;
     findLatestVersion(files, mod.nexusFileId, latestVersion, latestFileId, latestDate, isExplicitUpdate);
 
-    if (!latestVersion.isEmpty() && !latestFileId.isEmpty()) {
+    if (!latestFileId.isEmpty()) {
         bool shouldUpdate = isExplicitUpdate || isUpdateAvailable(mod.version, latestVersion);
 
         if (shouldUpdate) {
@@ -153,12 +145,11 @@ void ModUpdateService::onError(const QString &modId, const QString &error) {
     }
 
     qDebug() << "Update check error:" << error;
+    m_lastError = m_modsToCheck[m_currentModIndex].name + QStringLiteral(": ") + error;
 
-    if (error == QStringLiteral("PREMIUM_REQUIRED") || error.contains(QStringLiteral("429"))) {
-        qDebug() << "Stopping update check due to rate limiting or premium requirement";
-        m_isChecking = false;
-        emit errorOccurred(error);
-        emit checkComplete(m_updatesFound);
+    // Without a key or while rate limited every further request fails too.
+    if (!m_nexusClient->hasApiKey() || error.contains(QStringLiteral("HTTP 429"))) {
+        finishCheck();
         return;
     }
 
@@ -191,18 +182,22 @@ void ModUpdateService::findLatestVersion(const QList<NexusFileInfo> &files,
 
     qDebug() << "Looking for updates for file ID:" << currentFileId;
 
+    // A replaced file may itself have been replaced, so the whole chain is followed.
+    QSet<QString> chain{currentFileId};
+    for (qsizetype size = 0; size != chain.size();) {
+        size = chain.size();
+        for (const NexusFileInfo &file : files) {
+            if (std::ranges::any_of(file.fileUpdates, [&](const auto &update) { return chain.contains(update.first); })) {
+                chain.insert(file.id);
+            }
+        }
+    }
+    chain.remove(currentFileId);
+
     QList<NexusFileInfo> explicitUpdates;
     for (const NexusFileInfo &file : files) {
-        if (file.categoryName == QStringLiteral("ARCHIVED")) {
-            continue;
-        }
-
-        for (const auto &update : file.fileUpdates) {
-            if (update.first == currentFileId) {
-                qDebug() << "  Found explicit update: file" << file.id << "replaces" << currentFileId;
-                explicitUpdates.append(file);
-                break;
-            }
+        if (chain.contains(file.id) && file.categoryName != QStringLiteral("ARCHIVED")) {
+            explicitUpdates.append(file);
         }
     }
 
@@ -217,6 +212,14 @@ void ModUpdateService::findLatestVersion(const QList<NexusFileInfo> &files,
         }
         qDebug() << "  Selected file" << latestFileId << "version" << latestVersion;
         isExplicit = true;
+        return;
+    }
+
+    // While the author still offers the installed file, another file is a variant or a different mod, not its update.
+    static const QStringList active{"MAIN", "UPDATE", "OPTIONAL", "MISCELLANEOUS"};
+    if (std::ranges::any_of(files, [&](const NexusFileInfo &file) {
+            return file.id == currentFileId && active.contains(file.categoryName);
+        })) {
         return;
     }
 

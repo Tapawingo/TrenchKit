@@ -16,8 +16,10 @@ NexusModsAuth::NexusModsAuth(QObject *parent)
 
 void NexusModsAuth::startAuthentication() {
     if (m_isAuthenticating) {
-        qDebug() << "[NexusAuth] Already authenticating, ignoring request";
-        return;
+        // The user may have closed the browser page of the last attempt, so that one is dropped.
+        qDebug() << "[NexusAuth] Dropping the previous attempt";
+        m_isAuthenticating = false;
+        m_socket.abort();
     }
 
     qDebug() << "[NexusAuth] Starting authentication";
@@ -25,20 +27,10 @@ void NexusModsAuth::startAuthentication() {
     m_uuid = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_token = generateConnectionToken();
 
-    qDebug() << "[NexusAuth] UUID:" << m_uuid;
     qDebug() << "[NexusAuth] Opening WebSocket to wss://sso.nexusmods.com";
 
     QUrl wsUrl(QStringLiteral("wss://sso.nexusmods.com"));
     m_socket.open(wsUrl);
-}
-
-void NexusModsAuth::cancelAuthentication() {
-    if (!m_isAuthenticating) {
-        return;
-    }
-
-    cleanup();
-    emit authenticationCancelled();
 }
 
 void NexusModsAuth::onConnected() {
@@ -50,12 +42,10 @@ void NexusModsAuth::onConnected() {
 
     QJsonDocument doc(connectionMessage);
     QString jsonMsg = doc.toJson(QJsonDocument::Compact);
-    qDebug() << "[NexusAuth] Sending connection message:" << jsonMsg;
     m_socket.sendTextMessage(jsonMsg);
 
     QString browserUrl = QStringLiteral("https://www.nexusmods.com/sso?id=%1&application=tapawingo-trenchkit")
                             .arg(m_uuid);
-    qDebug() << "[NexusAuth] Browser URL:" << browserUrl;
     emit authenticationStarted(browserUrl);
 }
 

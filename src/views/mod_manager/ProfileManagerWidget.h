@@ -5,6 +5,7 @@
 #ifndef PROFILEMANAGERWIDGET_H
 #define PROFILEMANAGERWIDGET_H
 
+#include "core/managers/ProfileManager.h"
 #include "core/models/ProfileInfo.h"
 #include <QWidget>
 #include <QString>
@@ -15,7 +16,6 @@ class QListWidgetItem;
 class QPushButton;
 class QToolButton;
 class QVBoxLayout;
-class ProfileManager;
 class ModalManager;
 class DraggableProfileList;
 
@@ -39,13 +39,12 @@ public:
     /**
      * @brief Imports a .tkprofile archive from @p filePath; shows conflict resolution if needed.
      */
-    bool importProfileFromPath(const QString &filePath);
+    void importProfileFromPath(const QString &filePath);
 
 protected:
     void changeEvent(QEvent *event) override;
 
 signals:
-    void profileSelected(const QString &profileId);
     void profileLoadRequested(const QString &profileId);
 
 private slots:
@@ -64,7 +63,8 @@ private slots:
     void onItemsReordered();
 
 private:
-    bool runImport(const QString &filePath);
+    void runImport(const QString &filePath);
+    void installImport(const std::shared_ptr<std::optional<ProfileManager::ImportPlan>> &plan);
     void setupUi();
     void retranslateUi();
     void setupConnections();

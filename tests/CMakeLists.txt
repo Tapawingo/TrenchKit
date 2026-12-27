@@ -22,6 +22,8 @@ qt_add_executable(tests_utilities
   ${CMAKE_SOURCE_DIR}/src/core/models/ItchUploadInfo.cpp
   ${CMAKE_SOURCE_DIR}/src/core/api/NexusModsClient.h
   ${CMAKE_SOURCE_DIR}/src/core/api/NexusModsClient.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/api/FileDownload.h
+  ${CMAKE_SOURCE_DIR}/src/core/api/FileDownload.cpp
   ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.h
   ${CMAKE_SOURCE_DIR}/src/core/api/ItchClient.cpp
   ${CMAKE_SOURCE_DIR}/src/core/services/ModUpdateService.h
@@ -32,6 +34,8 @@ qt_add_executable(tests_utilities
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateArchiveExtractor.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateCleanup.h
   ${CMAKE_SOURCE_DIR}/src/core/utils/UpdateCleanup.cpp
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModConflictDetector.h
+  ${CMAKE_SOURCE_DIR}/src/core/services/ModConflictDetector.cpp
   ${CMAKE_SOURCE_DIR}/src/core/services/UpdaterService.h
   ${CMAKE_SOURCE_DIR}/src/core/services/UpdaterService.cpp
   ${CMAKE_SOURCE_DIR}/src/core/utils/NexusUrlParser.h
@@ -55,7 +59,6 @@ target_link_libraries(tests_utilities
     Qt6::Test
     Qt6::Network
     Qt6::Concurrent
-    zip::zip
     LibArchive::LibArchive
 )
 

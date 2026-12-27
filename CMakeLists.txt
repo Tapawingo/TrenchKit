@@ -53,7 +53,6 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 6.5 REQUIRED COMPONENTS
   Widgets Network Concurrent Test WebSockets WebEngineWidgets WebChannel Positioning LinguistTools)
 
-find_package(zip CONFIG REQUIRED)
 find_package(LibArchive REQUIRED)
 
 qt_standard_project_setup()

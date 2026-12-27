@@ -11,7 +11,6 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QTemporaryDir>
-#include <QJsonArray>
 #include <QSet>
 #include <QCryptographicHash>
 #include <QByteArrayView>
@@ -43,15 +42,7 @@ QByteArray computeFileHash(const QString &filePath) {
     }
 
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    QByteArray buffer(64 * 1024, Qt::Uninitialized);
-    while (!file.atEnd()) {
-        const qint64 readBytes = file.read(buffer.data(), buffer.size());
-        if (readBytes > 0) {
-            hash.addData(QByteArrayView(buffer.constData(), readBytes));
-        }
-    }
-
-    return hash.result();
+    return hash.addData(&file) ? hash.result() : QByteArray();
 }
 
 bool writeArchiveEntry(archive *a,
@@ -124,11 +115,13 @@ bool writeArchiveFile(archive *a,
     }
 
     QByteArray buffer(64 * 1024, Qt::Uninitialized);
+    qint64 written = 0;
     while (!source.atEnd()) {
         const qint64 readBytes = source.read(buffer.data(), buffer.size());
         if (readBytes <= 0) {
             break;
         }
+        written += readBytes;
         if (archive_write_data(a, buffer.constData(), readBytes) < 0) {
             if (error) {
                 *error = QString("Failed to write archive data: %1")
@@ -140,6 +133,12 @@ bool writeArchiveFile(archive *a,
     }
 
     archive_entry_free(entry);
+    if (written != fileInfo.size()) {
+        if (error) {
+            *error = "Failed to read mod file: " + sourcePath;
+        }
+        return false;
+    }
     return true;
 }
 
@@ -167,18 +166,6 @@ QString ProfileValidationResult::getMessage() const {
         msg += QString("%1 of %2 mods are missing:\n")
             .arg(missingMods.size())
             .arg(totalModsCount);
-
-        int autoInstallCount = 0;
-        for (const MissingModInfo &info : missingMods) {
-            if (info.hasNexusId()) {
-                autoInstallCount++;
-            }
-        }
-
-        if (autoInstallCount > 0) {
-            msg += QString("\n%1 mod(s) have NexusMods IDs (available for auto-install).")
-                .arg(autoInstallCount);
-        }
     }
 
     return msg;
@@ -227,7 +214,6 @@ bool ProfileManager::createProfile(const QString &name) {
     saveProfiles();
     setActiveProfile(profile.id);
 
-    emit profileCreated(profile.id);
     emit profilesChanged();
 
     qDebug() << "Created profile:" << name << "with" << profile.modConfigs.size() << "mods";
@@ -307,7 +293,6 @@ bool ProfileManager::deleteProfile(const QString &profileId) {
     }
 
     saveProfiles();
-    emit profileDeleted(profileId);
     emit profilesChanged();
 
     qDebug() << "Deleted profile:" << name;
@@ -342,7 +327,25 @@ bool ProfileManager::reorderProfiles(const QList<QString> &orderedProfileIds) {
 ProfileInfo ProfileManager::getProfile(const QString &profileId) const {
     auto it = std::find_if(m_profiles.begin(), m_profiles.end(),
                           [&profileId](const ProfileInfo &p) { return p.id == profileId; });
-    return it != m_profiles.end() ? *it : ProfileInfo();
+    if (it == m_profiles.end()) {
+        return {};
+    }
+
+    // A mod that was removed and added again has a new id, but still its file name.
+    ProfileInfo profile = *it;
+    const QList<ModInfo> mods = m_modManager ? m_modManager->getMods() : QList<ModInfo>{};
+    for (ModConfig &config : profile.modConfigs) {
+        if (std::ranges::find(mods, config.modId, &ModInfo::id) != mods.end()) {
+            continue;
+        }
+        const auto sameFile = std::ranges::find_if(mods, [&config](const ModInfo &mod) {
+            return mod.fileName.compare(config.fileName, Qt::CaseInsensitive) == 0;
+        });
+        if (sameFile != mods.end()) {
+            config.modId = sameFile->id;
+        }
+    }
+    return profile;
 }
 
 QList<ProfileInfo> ProfileManager::getProfiles() const {
@@ -368,24 +371,16 @@ ProfileValidationResult ProfileManager::validateProfile(const QString &profileId
 
     for (const ModConfig &config : profile.modConfigs) {
         bool found = false;
-        QString nexusId;
-
         for (const ModInfo &mod : availableMods) {
             if (mod.id == config.modId) {
                 found = true;
                 result.availableModsCount++;
-                if (!mod.nexusModId.isEmpty()) {
-                    nexusId = mod.nexusModId;
-                }
                 break;
             }
         }
 
         if (!found) {
-            MissingModInfo missingInfo;
-            missingInfo.modId = config.modId;
-            missingInfo.nexusModId = nexusId;
-            result.missingMods.append(missingInfo);
+            result.missingMods.append(config);
         }
     }
 
@@ -415,18 +410,39 @@ CancelTokenPtr ProfileManager::applyProfileAsync(const QString &profileId, bool 
         return fail("Cannot apply profile: some mods are missing. Use validation to see details.");
     }
 
-    const QStringList idsToEnable = prepareProfile(profile);
+    QStringList idsToEnable;
+    for (const ModConfig &config : std::as_const(profile.modConfigs)) {
+        if (config.enabled) {
+            idsToEnable.append(config.modId);
+        }
+    }
+
+    // Mods that are on before and after stay in the game folder, so their paks are not copied again.
+    // Another mod that stays on would be mixed into the profile; the reason was already reported.
+    if (!m_modManager->disableAllMods(idsToEnable)) {
+        onFinished(false);
+        return nullptr;
+    }
+    m_modManager->setPendingRestore({});
+
+    QMap<QString, int> priorities;
+    for (const ModConfig &config : std::as_const(profile.modConfigs)) {
+        priorities.insert(config.modId, config.priority);
+    }
+    m_modManager->batchSetModPriorities(priorities);
 
     QPointer<ProfileManager> self(this);
     return m_modManager->setModsEnabledAsync(idsToEnable, true, context,
         [self, profileId, name = profile.name, onFinished = std::move(onFinished)](const ModManager::EnableOutcome &outcome) {
         // Mods that could not be enabled were already reported one by one; the profile still counts as applied.
+        if (self && outcome.cancelled) {
+            self->clearActiveProfile(); // Only some of its mods are on, so no profile matches.
+        }
         if (!self || outcome.cancelled) {
             onFinished(false);
             return;
         }
         self->setActiveProfile(profileId);
-        emit self->profileApplied(profileId);
         qDebug() << "Applied profile:" << name;
         onFinished(true);
     });
@@ -443,25 +459,6 @@ bool ProfileManager::exportProfile(const QString &profileId, const QString &file
     if (!m_modManager) {
         emit errorOccurred("ModManager not set");
         return false;
-    }
-
-    if (filePath.endsWith(".json", Qt::CaseInsensitive)) {
-        QJsonObject rootObj;
-        rootObj["profile"] = profile.toJson();
-
-        QJsonDocument doc(rootObj);
-        QFile file(filePath);
-
-        if (!file.open(QIODevice::WriteOnly)) {
-            emit errorOccurred("Failed to open file for writing: " + filePath);
-            return false;
-        }
-
-        file.write(doc.toJson(QJsonDocument::Indented));
-        file.close();
-
-        qDebug() << "Exported profile to:" << filePath;
-        return true;
     }
 
     ProfileInfo exportProfile = profile;
@@ -501,13 +498,15 @@ bool ProfileManager::exportProfile(const QString &profileId, const QString &file
 
     QString error;
     QString archivePath = ensureArchiveExtension(filePath);
+    // Written under another name first, so a failed export never replaces an older good one.
+    const QString partPath = archivePath + ".part";
 
     archive *a = archive_write_new();
     archive_write_set_format_zip(a);
 #ifdef _WIN32
-    const int openResult = archive_write_open_filename_w(a, reinterpret_cast<const wchar_t *>(archivePath.utf16()));
+    const int openResult = archive_write_open_filename_w(a, reinterpret_cast<const wchar_t *>(partPath.utf16()));
 #else
-    const int openResult = archive_write_open_filename(a, archivePath.toUtf8().constData());
+    const int openResult = archive_write_open_filename(a, partPath.toUtf8().constData());
 #endif
     if (openResult != ARCHIVE_OK) {
         emit errorOccurred(QString("Failed to create archive: %1").arg(archive_error_string(a)));
@@ -515,14 +514,18 @@ bool ProfileManager::exportProfile(const QString &profileId, const QString &file
         return false;
     }
 
+    const auto fail = [&](const QString &message) {
+        archive_write_free(a);
+        QFile::remove(partPath);
+        emit errorOccurred(message);
+        return false;
+    };
+
     if (!writeArchiveEntry(a, QLatin1String(kProfileJsonName),
                            profileDoc.toJson(QJsonDocument::Indented), &error)
         || !writeArchiveEntry(a, QLatin1String(kModsJsonName),
                               modsDoc.toJson(QJsonDocument::Indented), &error)) {
-        emit errorOccurred(error);
-        archive_write_close(a);
-        archive_write_free(a);
-        return false;
+        return fail(error);
     }
 
     for (auto it = modsById.constBegin(); it != modsById.constEnd(); ++it) {
@@ -532,21 +535,28 @@ bool ProfileManager::exportProfile(const QString &profileId, const QString &file
             .arg(QLatin1String(kModsDirName))
             .arg(mod.fileName);
         if (!writeArchiveFile(a, archiveName, sourcePath, &error)) {
-            emit errorOccurred(error);
-            archive_write_close(a);
-            archive_write_free(a);
-            return false;
+            return fail(error);
         }
     }
 
-    archive_write_close(a);
+    // Closing writes the zip directory; without it the archive cannot be read.
+    if (archive_write_close(a) != ARCHIVE_OK) {
+        return fail(QString("Failed to write archive: %1").arg(archive_error_string(a)));
+    }
     archive_write_free(a);
+
+    if ((QFile::exists(archivePath) && !QFile::remove(archivePath)) || !QFile::rename(partPath, archivePath)) {
+        QFile::remove(partPath);
+        emit errorOccurred("Failed to write file: " + archivePath);
+        return false;
+    }
 
     qDebug() << "Exported profile to:" << archivePath;
     return true;
 }
 
-QString ProfileManager::addImportedProfile(ProfileInfo profile) {
+QString ProfileManager::finishImport(const ImportPlan &plan) {
+    ProfileInfo profile = plan.profile;
     profile.id = ProfileInfo::generateId();
 
     const QString baseName = profile.name;
@@ -558,7 +568,6 @@ QString ProfileManager::addImportedProfile(ProfileInfo profile) {
 
     m_profiles.append(profile);
     saveProfiles();
-    emit profileCreated(profile.id);
     emit profilesChanged();
 
     qDebug() << "Imported profile:" << profile.name;
@@ -567,83 +576,70 @@ QString ProfileManager::addImportedProfile(ProfileInfo profile) {
 
 bool ProfileManager::importProfile(const QString &filePath, QString &importedProfileId,
                                    ImportConflictResolver resolver) {
-    if (filePath.endsWith(".json", Qt::CaseInsensitive)) {
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        emit errorOccurred("Failed to open file for reading: " + filePath);
+    std::optional<ImportPlan> plan = readImport(filePath);
+    if (!plan) {
         return false;
     }
-
-    QByteArray data = file.readAll();
-    file.close();
-
-    QJsonDocument doc = QJsonDocument::fromJson(data);
-    if (!doc.isObject()) {
-        emit errorOccurred("Invalid profile file format");
+    resolveImport(*plan, resolver);
+    if (!installImport(*plan)) {
         return false;
     }
-
-    QJsonObject rootObj = doc.object();
-    if (!rootObj.contains("profile")) {
-        emit errorOccurred("Invalid profile file: missing 'profile' key");
-        return false;
-    }
-
-    ProfileInfo profile = ProfileInfo::fromJson(rootObj["profile"].toObject());
-
-    importedProfileId = addImportedProfile(profile);
+    importedProfileId = finishImport(*plan);
     return true;
-    }
+}
 
+std::optional<ProfileManager::ImportPlan> ProfileManager::readImport(const QString &filePath) {
+    ImportPlan plan;
     if (!m_modManager) {
         emit errorOccurred("ModManager not set");
-        return false;
+        return std::nullopt;
     }
 
-    QTemporaryDir tempDir;
+    plan.files = std::make_shared<QTemporaryDir>();
+    const QTemporaryDir &tempDir = *plan.files;
     if (!tempDir.isValid()) {
         emit errorOccurred("Failed to create temporary directory");
-        return false;
+        return std::nullopt;
     }
 
     QString error;
     if (!UpdateArchiveExtractor::extractArchive(filePath, tempDir.path(), &error)) {
         emit errorOccurred(error);
-        return false;
+        return std::nullopt;
     }
 
     QFile profileFile(tempDir.path() + "/" + QLatin1String(kProfileJsonName));
     if (!profileFile.open(QIODevice::ReadOnly)) {
         emit errorOccurred("Profile archive missing profile.json");
-        return false;
+        return std::nullopt;
     }
 
     QJsonDocument profileDoc = QJsonDocument::fromJson(profileFile.readAll());
     profileFile.close();
     if (!profileDoc.isObject()) {
         emit errorOccurred("Invalid profile archive format");
-        return false;
+        return std::nullopt;
     }
 
     QJsonObject profileRoot = profileDoc.object();
     if (!profileRoot.contains("profile")) {
         emit errorOccurred("Invalid profile archive: missing profile metadata");
-        return false;
+        return std::nullopt;
     }
 
-    ProfileInfo profile = ProfileInfo::fromJson(profileRoot["profile"].toObject());
+    plan.profile = ProfileInfo::fromJson(profileRoot["profile"].toObject());
 
     QFile modsFile(tempDir.path() + "/" + QLatin1String(kModsJsonName));
     if (!modsFile.open(QIODevice::ReadOnly)) {
         emit errorOccurred("Profile archive missing mods.json");
-        return false;
+        return std::nullopt;
     }
 
     QJsonDocument modsDoc = QJsonDocument::fromJson(modsFile.readAll());
     modsFile.close();
     if (!modsDoc.isObject()) {
         emit errorOccurred("Invalid mods metadata in profile archive");
-        return false;
+        return std::nullopt;
     }
 
     QJsonArray modsArray = modsDoc.object()["mods"].toArray();
@@ -659,22 +655,26 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
     QDir modsDir(modsDirPath);
     if (!modsDir.exists()) {
         emit errorOccurred("Profile archive missing mods directory");
-        return false;
+        return std::nullopt;
     }
 
     QMap<QString, ModInfo> existingByFileName;
     QMap<QByteArray, ModInfo> existingByHash;
-    QSet<QString> existingFileNames;
     const QList<ModInfo> existingMods = m_modManager->getMods();
     const QString modsStoragePath = m_modManager->getModsStoragePath();
+
+    // Reading a whole pak is slow, so only those that can be equal to an imported one are hashed.
+    QSet<qint64> incomingSizes;
+    for (const QFileInfo &info : modsDir.entryInfoList(QDir::Files)) {
+        incomingSizes.insert(info.size());
+    }
 
     for (const ModInfo &mod : existingMods) {
         const QString key = mod.fileName.toLower();
         existingByFileName.insert(key, mod);
-        existingFileNames.insert(key);
 
         const QString existingPath = modsStoragePath + "/" + mod.fileName;
-        if (QFile::exists(existingPath)) {
+        if (incomingSizes.contains(QFileInfo(existingPath).size())) {
             const QByteArray hash = computeFileHash(existingPath);
             if (!hash.isEmpty()) {
                 existingByHash.insert(hash, mod);
@@ -682,79 +682,100 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
         }
     }
 
-    QMap<QString, QString> idMap;
-    for (const ModConfig &config : profile.modConfigs) {
+    for (const ModConfig &config : std::as_const(plan.profile.modConfigs)) {
         if (!modsById.contains(config.modId)) {
             continue;
         }
-        const ModInfo &meta = modsById[config.modId];
-        const QString pakPath = modsDir.filePath(meta.fileName);
-        if (!QFile::exists(pakPath)) {
-            emit errorOccurred("Missing mod file in profile archive: " + meta.fileName);
-            return false;
+        ImportItem item;
+        item.profileModId = config.modId;
+        item.incoming = modsById[config.modId];
+        // Profiles come from other players: a path instead of a plain name would leave the unpacked folder.
+        const QString &name = item.incoming.fileName;
+        if (name.contains('\\') || QFileInfo(name).fileName() != name) {
+            emit errorOccurred(tr("The profile contains an invalid mod file name: %1").arg(name));
+            return std::nullopt;
+        }
+        item.pakPath = modsDir.filePath(name);
+        if (!QFile::exists(item.pakPath)) {
+            emit errorOccurred("Missing mod file in profile archive: " + item.incoming.fileName);
+            return std::nullopt;
         }
 
-        const QString fileNameKey = meta.fileName.toLower();
-        ModInfo existingMod;
-        bool checksumMatch = false;
-
+        const QString fileNameKey = item.incoming.fileName.toLower();
         if (existingByFileName.contains(fileNameKey)) {
-            existingMod = existingByFileName.value(fileNameKey);
+            item.existing = existingByFileName.value(fileNameKey);
         } else {
-            const QByteArray incomingHash = computeFileHash(pakPath);
+            const QByteArray incomingHash = computeFileHash(item.pakPath);
             if (!incomingHash.isEmpty() && existingByHash.contains(incomingHash)) {
-                existingMod = existingByHash.value(incomingHash);
-                checksumMatch = true;
+                item.existing = existingByHash.value(incomingHash);
+                item.checksumMatch = true;
             }
         }
+        plan.items.append(item);
+    }
+    return plan;
+}
 
-        ImportConflictAction action = ImportConflictAction::Ignore;
-        if (!existingMod.id.isEmpty() && resolver) {
-            action = resolver(meta, existingMod, checksumMatch);
+void ProfileManager::resolveImport(ImportPlan &plan, const ImportConflictResolver &resolver) {
+    for (ImportItem &item : plan.items) {
+        if (!item.existing.id.isEmpty() && resolver) {
+            item.action = resolver(item.incoming, item.existing, item.checksumMatch);
+        }
+    }
+}
+
+bool ProfileManager::installImport(ImportPlan &plan) {
+    QSet<QString> existingFileNames;
+    for (const ModInfo &mod : m_modManager->getMods()) {
+        existingFileNames.insert(mod.fileName.toLower());
+    }
+
+    QMap<QString, QString> idMap;
+    for (const ImportItem &item : std::as_const(plan.items)) {
+        const ModInfo &meta = item.incoming;
+        const bool hasExisting = !item.existing.id.isEmpty();
+
+        if (hasExisting && item.action == ImportConflictAction::Ignore) {
+            idMap.insert(item.profileModId, item.existing.id);
+            continue;
         }
 
-        if (!existingMod.id.isEmpty()) {
-            if (action == ImportConflictAction::Ignore) {
-                idMap.insert(config.modId, existingMod.id);
-                continue;
+        if (hasExisting && item.action == ImportConflictAction::Overwrite) {
+            if (!item.checksumMatch
+                && !m_modManager->replaceMod(item.existing.id, item.pakPath, meta.version, meta.nexusFileId,
+                                             meta.uploadDate)) {
+                return false;
             }
 
-            if (action == ImportConflictAction::Overwrite) {
-                if (!checksumMatch) {
-                    if (!m_modManager->replaceMod(existingMod.id, pakPath,
-                                                  meta.version, meta.nexusFileId,
-                                                  meta.uploadDate)) {
-                        return false;
-                    }
-                }
-
-                ModInfo updated = existingMod;
-                if (!meta.name.isEmpty()) {
-                    updated.name = meta.name;
-                }
-                applyMetadata(updated, meta);
-                m_modManager->updateModMetadata(updated);
-
-                idMap.insert(config.modId, existingMod.id);
-                continue;
+            ModInfo updated = item.existing;
+            if (!meta.name.isEmpty()) {
+                updated.name = meta.name;
             }
+            applyMetadata(updated, meta);
+            m_modManager->updateModMetadata(updated);
+
+            idMap.insert(item.profileModId, item.existing.id);
+            continue;
         }
 
         // A conflicting mod that is kept twice needs a file name of its own.
         QString duplicateName;
-        if (!existingMod.id.isEmpty()) {
+        QString duplicateFile;
+        if (hasExisting) {
             const QFileInfo metaFile(meta.fileName);
             int suffix = 1;
             do {
                 duplicateName = QString("%1_dup%2").arg(metaFile.completeBaseName()).arg(suffix++);
-            } while (existingFileNames.contains((duplicateName + "." + metaFile.suffix()).toLower()));
+                duplicateFile = duplicateName + ".pak";
+            } while (existingFileNames.contains(duplicateFile.toLower()));
         }
 
-        if (!m_modManager->addMod(pakPath, {.name = duplicateName})) {
+        QString addedId;
+        if (!m_modManager->addMod(item.pakPath, {.fileName = duplicateFile}, &addedId)) {
             return false;
         }
 
-        ModInfo added = m_modManager->getMods().last();
+        ModInfo added = m_modManager->getMod(addedId);
         if (!duplicateName.isEmpty()) {
             added.name = duplicateName;
         } else if (!meta.name.isEmpty()) {
@@ -764,18 +785,18 @@ bool ProfileManager::importProfile(const QString &filePath, QString &importedPro
         m_modManager->updateModMetadata(added);
 
         existingFileNames.insert(added.fileName.toLower());
-        idMap.insert(config.modId, added.id);
+        idMap.insert(item.profileModId, added.id);
     }
 
     QList<ModConfig> remappedConfigs;
-    for (ModConfig config : profile.modConfigs) {
+    for (ModConfig config : std::as_const(plan.profile.modConfigs)) {
         if (idMap.contains(config.modId)) {
             config.modId = idMap.value(config.modId);
+            config.fileName = m_modManager->getMod(config.modId).fileName;
             remappedConfigs.append(config);
         }
     }
-    profile.modConfigs = remappedConfigs;
-    importedProfileId = addImportedProfile(profile);
+    plan.profile.modConfigs = remappedConfigs;
     return true;
 }
 
@@ -866,10 +887,6 @@ void ProfileManager::clearActiveProfile() {
     }
 }
 
-bool ProfileManager::isProfileActive(const QString &profileId) const {
-    return m_activeProfileId == profileId;
-}
-
 QString ProfileManager::getStorageFilePath() const {
     return m_storagePath + "/profiles.json";
 }
@@ -885,34 +902,11 @@ ProfileInfo ProfileManager::captureCurrentState() const {
     for (const ModInfo &mod : mods) {
         ModConfig config;
         config.modId = mod.id;
+        config.fileName = mod.fileName;
         config.enabled = mod.enabled;
         config.priority = mod.priority;
         profile.modConfigs.append(config);
     }
 
     return profile;
-}
-
-QStringList ProfileManager::prepareProfile(const ProfileInfo &profile) {
-    QList<ModInfo> allMods = m_modManager->getMods();
-    for (const ModInfo &mod : allMods) {
-        if (mod.enabled) {
-            m_modManager->disableMod(mod.id);
-        }
-    }
-
-    QMap<QString, int> priorityMap;
-    for (const ModConfig &config : profile.modConfigs) {
-        priorityMap.insert(config.modId, config.priority);
-    }
-
-    m_modManager->batchSetModPriorities(priorityMap);
-
-    QStringList idsToEnable;
-    for (const ModConfig &config : profile.modConfigs) {
-        if (config.enabled) {
-            idsToEnable.append(config.modId);
-        }
-    }
-    return idsToEnable;
 }

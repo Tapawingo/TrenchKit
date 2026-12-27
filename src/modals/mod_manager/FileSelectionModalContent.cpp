@@ -63,6 +63,7 @@ FileSelectionModalContent::FileSelectionModalContent(const QList<FileItem> &item
 
 void FileSelectionModalContent::setupUi(const QString &headerText) {
     auto *headerLabel = new QLabel(headerText, this);
+    headerLabel->setTextFormat(Qt::PlainText);
     headerLabel->setWordWrap(true);
     headerLabel->setStyleSheet(QString("QLabel { color: %1; font-size: 13px; }")
                               .arg(Theme::Colors::TEXT_SECONDARY));

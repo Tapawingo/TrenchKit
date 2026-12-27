@@ -28,7 +28,6 @@ public:
     ~ModRowWidget() override = default;
 
     QString modId() const { return m_modId; }
-    void updateModInfo(const ModInfo &mod);
     void setSelected(bool selected);
     /**
      * @brief Shows or hides the update badge; @p version is displayed in the button tooltip.
@@ -39,7 +38,6 @@ public:
      * @brief Updates the conflict indicator icon and tooltip from @p info.
      */
     void setConflictInfo(const ConflictInfo &info);
-    void clearConflictIndicator();
     void setNotice(const QString &text, const QString &iconType);
     void setDependencyStatus(const QString &text);
 

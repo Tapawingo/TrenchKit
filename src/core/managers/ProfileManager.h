@@ -13,25 +13,18 @@
 #include <QString>
 #include <atomic>
 #include <functional>
+#include <memory>
+#include <optional>
 
 class ModManager;
-
-/**
- * @brief Identifies a mod that is referenced in a profile but not present locally.
- */
-struct MissingModInfo {
-    QString modId;
-    QString nexusModId; ///< Non-empty if the mod can be retrieved from NexusMods.
-
-    bool hasNexusId() const { return !nexusModId.isEmpty(); }
-};
+class QTemporaryDir;
 
 /**
  * @brief Result of validating a profile before applying it.
  */
 struct ProfileValidationResult {
     bool isValid;
-    QList<MissingModInfo> missingMods;
+    QList<ModConfig> missingMods; ///< Mods in the profile that are not installed.
     int availableModsCount;
     int totalModsCount;
 
@@ -142,6 +135,31 @@ public:
     bool importProfile(const QString &filePath, QString &importedProfileId,
                        ImportConflictResolver resolver = {});
 
+    /// One mod of an imported profile and what to do with it.
+    struct ImportItem {
+        QString profileModId;
+        ModInfo incoming;
+        QString pakPath;
+        ModInfo existing; ///< The conflicting local mod; its id is empty if there is none.
+        bool checksumMatch = false;
+        ImportConflictAction action = ImportConflictAction::Ignore;
+    };
+    struct ImportPlan {
+        ProfileInfo profile;
+        QList<ImportItem> items;
+        std::shared_ptr<QTemporaryDir> files; ///< The unpacked archive.
+    };
+
+    /**
+     * @brief The steps of @c importProfile(). The slow ones, reading and installing, may run on a worker thread.
+     *
+     * @c readImport() changes nothing. @c finishImport() stores the profile and returns its new id.
+     */
+    std::optional<ImportPlan> readImport(const QString &filePath);
+    static void resolveImport(ImportPlan &plan, const ImportConflictResolver &resolver);
+    bool installImport(ImportPlan &plan);
+    QString finishImport(const ImportPlan &plan);
+
     bool loadProfiles();
     bool saveProfiles();
 
@@ -151,16 +169,9 @@ public:
      */
     void setActiveProfile(const QString &profileId);
     void clearActiveProfile();
-    bool isProfileActive(const QString &profileId) const;
 
 signals:
     void profilesChanged();
-    void profileCreated(const QString &profileId);
-    void profileDeleted(const QString &profileId);
-    /**
-     * @brief Emitted after a profile has been successfully applied to the mod list.
-     */
-    void profileApplied(const QString &profileId);
     /**
      * @brief Emitted when the active (last applied) profile changes.
      */
@@ -170,10 +181,6 @@ signals:
 private:
     QString getStorageFilePath() const;
     ProfileInfo captureCurrentState() const;
-    /// Stores @p profile under a new id and a free name; returns the id.
-    QString addImportedProfile(ProfileInfo profile);
-    /// Disables every mod and applies the profile's load order; returns the ids the profile wants enabled.
-    QStringList prepareProfile(const ProfileInfo &profile);
 
     ModManager *m_modManager = nullptr;
     QString m_storagePath;

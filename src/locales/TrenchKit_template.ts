@@ -82,22 +82,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Error</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>No .pak files found in archive</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Downloaded file is not a valid .pak or supported archive.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Failed to add mod: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Processing Files</source>
         <translation type="unfinished"></translation>
     </message>
@@ -144,6 +128,10 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Creating backup...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Success</source>
         <translation type="unfinished"></translation>
     </message>
@@ -175,6 +163,10 @@ Backed up %2 mod file(s)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Restoring backup...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Backup restored successfully
 
 Restored %1 mod file(s)</source>
@@ -193,6 +185,10 @@ Restored %1 mod file(s)</source>
     </message>
     <message>
         <source>itch.io</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Another download is still running. Try again once it is done.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -248,22 +244,6 @@ Restored %1 mod file(s)</source>
     </message>
     <message>
         <source>The download was interrupted or failed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 GB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 MB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 KB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 bytes</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -512,6 +492,10 @@ Choose how to proceed:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>These downloads failed:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>All downloads complete!</source>
         <translation type="unfinished"></translation>
     </message>
@@ -521,10 +505,6 @@ Choose how to proceed:</source>
     </message>
     <message>
         <source>Fetching file list...</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>No Files</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -541,10 +521,6 @@ Choose how to proceed:</source>
     </message>
     <message>
         <source>Multiple files found. Select one or more (Ctrl+Click or Shift+Click):</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>No files selected.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -569,22 +545,6 @@ Choose how to proceed:</source>
     </message>
     <message>
         <source>Downloading...</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 GB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 MB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 KB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 bytes</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -706,10 +666,6 @@ Choose how to proceed:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Authentication failed: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>No files found for this game</source>
         <translation type="unfinished"></translation>
     </message>
@@ -746,6 +702,10 @@ Choose how to proceed:</source>
     </message>
     <message>
         <source>Mod manager not initialized</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Foxhole was not started because some mods could not be disabled.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -875,6 +835,10 @@ Continue?</source>
 %2
 
 You may need to re-add these mods.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Copying mods to the game folder...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1126,6 +1090,10 @@ You may need to re-add these mods.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>&quot;%1&quot; cannot be used as a mod file name.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Mod already installed: &quot;%1&quot; is already in your mod library.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1166,6 +1134,10 @@ You may need to re-add these mods.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>%1 is in use. Close Foxhole and try again</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Failed to move the mod into the paks folder</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1185,6 +1157,10 @@ You may need to re-add these mods.</source>
         <source>The mod list could not be read: %1
 
 Restore a backup, or repair the file and restart TrenchKit.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>These mods could not be updated in the game folder: %1. Close Foxhole, check the free disk space and restart TrenchKit.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1306,6 +1282,10 @@ Restore a backup, or repair the file and restart TrenchKit.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Conflicts could not be checked: the file list of this mod cannot be read.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>File Conflicts (%1 files)</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1390,6 +1370,10 @@ Restore a backup, or repair the file and restart TrenchKit.</source>
     </message>
     <message>
         <source>Success</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Mod updated successfully!</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1550,6 +1534,10 @@ If browser doesn&apos;t open, visit:
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>These downloads failed:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>All downloads complete!</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1567,22 +1555,6 @@ If browser doesn&apos;t open, visit:
     </message>
     <message>
         <source>That download link is for a different file than the one being installed.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 GB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 MB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 KB</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>%1 bytes</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1675,6 +1647,10 @@ If browser doesn&apos;t open, visit:
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>The profile contains an invalid mod file name: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The profiles could not be read: %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1754,7 +1730,19 @@ If browser doesn&apos;t open, visit:
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Exporting profile...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Profile exported to: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reading profile...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Importing profile...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1786,10 +1774,6 @@ Missing mods:
     </message>
     <message>
         <source>- Mod ID: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source> (NexusMods: %1)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2104,6 +2088,13 @@ Do you want to load the profile anyway with available mods only?</source>
     </message>
     <message>
         <source>File associations are only supported on Windows.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>main</name>
+    <message>
+        <source>TrenchKit is already running. Close it first, then try again.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

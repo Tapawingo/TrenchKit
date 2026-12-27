@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -162,7 +163,7 @@ BrowserWidget::BrowserWidget(QWidget *parent)
         showExternalDownload(suggestedFileName);
     });
     connect(this, &BrowserWidget::downloadProgress, this, &BrowserWidget::updateDownloadLabel);
-    connect(this, &BrowserWidget::fileDownloaded, this, [this](const QString &, const QString &) {
+    connect(this, &BrowserWidget::fileDownloaded, this, [this]() {
         hideExternalDownload();
     });
     connect(this, &BrowserWidget::downloadFailed, this, [this](const QString &) {
@@ -187,14 +188,17 @@ void BrowserWidget::hideExternalDownload() {
 }
 
 void BrowserWidget::updateDownloadLabel(qint64 received, qint64 total) {
+    const auto size = [](qint64 bytes) {
+        return QLocale().formattedDataSize(bytes, 2, QLocale::DataSizeTraditionalFormat);
+    };
     QString text;
     if (total > 0) {
         m_downloadProgressBar->setRange(0, 100);
         m_downloadProgressBar->setValue(static_cast<int>((received * 100) / total));
         text = tr("Downloading %1: %2 / %3")
-              .arg(m_downloadDisplayName, formatFileSize(received), formatFileSize(total));
+              .arg(m_downloadDisplayName, size(received), size(total));
     } else if (received > 0) {
-        text = tr("Downloading %1: %2").arg(m_downloadDisplayName, formatFileSize(received));
+        text = tr("Downloading %1: %2").arg(m_downloadDisplayName, size(received));
     } else {
         text = tr("Downloading %1...").arg(m_downloadDisplayName);
     }
@@ -241,14 +245,14 @@ void BrowserWidget::onDownloadRequested(QWebEngineDownloadRequest *download) {
         emit downloadProgress(download->receivedBytes(), download->totalBytes());
     });
 
-    connect(download, &QWebEngineDownloadRequest::isFinishedChanged, this, [this, download]() {
+    connect(download, &QWebEngineDownloadRequest::isFinishedChanged, this, [this, download, pageUrl = m_view->url()]() {
         if (!download->isFinished()) {
             return;
         }
 
         const QString filePath = QDir(download->downloadDirectory()).filePath(download->downloadFileName());
         if (download->state() == QWebEngineDownloadRequest::DownloadCompleted) {
-            emit fileDownloaded(filePath, download->downloadFileName());
+            emit fileDownloaded(filePath, download->downloadFileName(), pageUrl);
         } else {
             emit downloadFailed(tr("The download was interrupted or failed."));
         }
@@ -265,21 +269,6 @@ QString BrowserWidget::generateTempDownloadPath(const QString &suggestedFileName
                                                      .arg(QUuid::createUuid().toString(QUuid::Id128)));
     QDir().mkpath(dir);
     return QDir(dir).filePath(suggestedFileName);
-}
-
-QString BrowserWidget::formatFileSize(qint64 bytes) const {
-    const qint64 KB = 1024;
-    const qint64 MB = KB * 1024;
-    const qint64 GB = MB * 1024;
-
-    if (bytes >= GB) {
-        return tr("%1 GB").arg(bytes / static_cast<double>(GB), 0, 'f', 2);
-    } else if (bytes >= MB) {
-        return tr("%1 MB").arg(bytes / static_cast<double>(MB), 0, 'f', 2);
-    } else if (bytes >= KB) {
-        return tr("%1 KB").arg(bytes / static_cast<double>(KB), 0, 'f', 2);
-    }
-    return tr("%1 bytes").arg(bytes);
 }
 
 #include "BrowserWidget.moc"

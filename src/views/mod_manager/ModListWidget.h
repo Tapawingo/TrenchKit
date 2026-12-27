@@ -21,15 +21,13 @@
 class NexusModsClient;
 class NexusModsAuth;
 class ItchClient;
-class ItchAuth;
 class ModUpdateService;
 class ItchModUpdateService;
 class ModalManager;
+class BaseModalContent;
 class ModConflictDetector;
 class QLineEdit;
 class QShortcut;
-struct ModUpdateInfo;
-struct ItchUpdateInfo;
 struct ConflictInfo;
 struct NexusFileInfo;
 struct ItchUploadInfo;
@@ -50,7 +48,7 @@ public:
 
     void setModManager(ModManager *modManager);
     void setNexusServices(NexusModsClient *client, NexusModsAuth *auth);
-    void setItchServices(ItchClient *client, ItchAuth *auth);
+    void setItchClient(ItchClient *client);
     void setUpdateService(ModUpdateService *service);
     void setItchUpdateService(ItchModUpdateService *service);
     void setModalManager(ModalManager *modalManager) { m_modalManager = modalManager; }
@@ -76,9 +74,10 @@ signals:
 public slots:
     void onAddModClicked();
     void onRemoveModClicked();
-    void onMoveUpClicked();
-    void onMoveDownClicked();
+    void onMoveUpClicked() { moveSelected(true); }
+    void onMoveDownClicked() { moveSelected(false); }
     void onCheckUpdatesClicked();
+    void onUpdateCheckError(const QString &error);
     /**
      * @brief Shows and focuses the search bar.
      */
@@ -99,30 +98,30 @@ private slots:
     void onEditMetaRequested(const QString &modId);
     void onRemoveRequested(const QString &modId);
     void onUpdateRequested(const QString &modId);
-    void onUpdateFound(const QString &modId, const ModUpdateInfo &updateInfo);
     void onUpdateCheckComplete(int updatesFound);
-    void onItchUpdateFound(const QString &modId, const ItchUpdateInfo &updateInfo);
-    void onItchUpdateCheckComplete(int updatesFound);
     void onFilesDropped(const QStringList &filePaths);
     void onConflictScanComplete(QMap<QString, ConflictInfo> conflicts);
     void onConflictDetailsRequested(const QString &modId);
-    void onRegisterWithNexusRequested(const QString &modId);
-    void onRegisterWithItchRequested(const QString &modId);
     void onContextMenuRequested(const QPoint &pos);
 
 private:
+    void moveSelected(bool up);
     void setupUi();
     void retranslateUi();
-    QString getSelectedModId() const;
     QStringList getSelectedModIds() const;
     QList<int> getSelectedRows() const;
     int getSelectedRow() const;
     int getSelectedCount() const;
     void showSelectionContextMenu(const QPoint &globalPos);
+    void askToRemove(const QStringList &modIds);
     QUrl buildNexusUrl(const ModInfo &mod) const;
     QUrl buildItchUrl(const ModInfo &mod) const;
-    void startNexusRegistrationQueue(const QStringList &modIds);
-    void startItchRegistrationQueue(const QStringList &modIds);
+    void showUpdateAvailable(const QString &modId, const QString &version);
+    using RegistrationModalFactory = std::function<BaseModalContent *(const ModInfo &)>;
+    /// Shows one dialog per mod, one after another, until the list is done or a dialog is cancelled.
+    void showNextRegistration(QStringList modIds, const RegistrationModalFactory &createModal);
+    void registerWithNexus(const QStringList &modIds);
+    void registerWithItch(const QStringList &modIds);
     void applyNexusRegistration(const QString &modId, const QList<NexusFileInfo> &files,
                                 const QString &nexusModId, const QString &author,
                                 const QString &description, const QString &nexusUrl);
@@ -134,10 +133,6 @@ private:
     /// Enables mods on a worker thread behind a progress indication; @p onDone runs when the job is over.
     void enableModsInBackground(const QStringList &modIds, std::function<void()> onDone = {});
     void processNextDropped();
-    void handlePakFile(const QString &pakPath, std::function<void()> onDone);
-    void handleArchiveFile(const QString &archivePath, std::function<void()> onDone);
-    void addPaksSequentially(const QStringList &pakPaths, std::function<void()> onDone);
-    bool isArchiveFile(const QString &filePath) const;
     void hideSearch(bool clearFilter);
     void updateDragMode();
     bool isFilterActive() const;
@@ -146,7 +141,6 @@ private:
     NexusModsClient *m_nexusClient = nullptr;
     NexusModsAuth *m_nexusAuth = nullptr;
     ItchClient *m_itchClient = nullptr;
-    ItchAuth *m_itchAuth = nullptr;
     ModUpdateService *m_updateService = nullptr;
     ItchModUpdateService *m_itchUpdateService = nullptr;
     ModalManager *m_modalManager = nullptr;
@@ -167,6 +161,7 @@ private:
     bool m_updating = false;
     int m_pendingUpdateChecks = 0;
     int m_totalUpdatesFound = 0;
+    QStringList m_updateCheckErrors;
     QStringList m_dropQueue;
     bool m_dropBusy = false;
 };

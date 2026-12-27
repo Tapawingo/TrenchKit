@@ -3,6 +3,7 @@
 QJsonObject ModConfig::toJson() const {
     QJsonObject json;
     json["modId"] = modId;
+    json["fileName"] = fileName;
     json["enabled"] = enabled;
     json["priority"] = priority;
     return json;
@@ -11,6 +12,7 @@ QJsonObject ModConfig::toJson() const {
 ModConfig ModConfig::fromJson(const QJsonObject &json) {
     ModConfig config;
     config.modId = json["modId"].toString();
+    config.fileName = json["fileName"].toString();
     config.enabled = json["enabled"].toBool();
     config.priority = json["priority"].toInt();
     return config;

@@ -20,13 +20,14 @@
 #endif
 
 namespace fs = std::filesystem;
+using AppFileSwap::toUtf8;
 
 struct InstallArgs {
     bool install = false;
     fs::path appDir;
     fs::path newDir;
     fs::path updatesDir;
-    std::wstring exeName;
+    fs::path exeName;
     // AppImage mode (Linux)
     fs::path appImagePath;  ///< Path to the current AppImage file
     fs::path newFilePath;   ///< Path to the new AppImage to install
@@ -112,9 +113,11 @@ static void showErrorDialog(const fs::path &logPath, const std::string &message)
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-static bool parseArgs(int argc, char **argv, InstallArgs &out) {
+/// @p Char is wchar_t on Windows: the narrow arguments cannot hold names outside the system code page.
+template <typename Char>
+static bool parseArgs(int argc, Char **argv, InstallArgs &out) {
     for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
+        const fs::path arg = argv[i];
         if (arg == "--install") {
             out.install = true;
         } else if (arg == "--app-dir" && i + 1 < argc) {
@@ -124,8 +127,7 @@ static bool parseArgs(int argc, char **argv, InstallArgs &out) {
         } else if (arg == "--updates-dir" && i + 1 < argc) {
             out.updatesDir = fs::path(argv[++i]);
         } else if (arg == "--exe-name" && i + 1 < argc) {
-            const std::string exe = argv[++i];
-            out.exeName = std::wstring(exe.begin(), exe.end());
+            out.exeName = fs::path(argv[++i]);
         } else if (arg == "--appimage-path" && i + 1 < argc) {
             out.appImagePath = fs::path(argv[++i]);
         } else if (arg == "--new-file" && i + 1 < argc) {
@@ -184,7 +186,7 @@ static void waitForAppExit(const fs::path &logDir, int pid) {
 #endif
 
 #if defined(_WIN32)
-static bool launchApp(const fs::path &appDir, const std::wstring &exeName) {
+static bool launchApp(const fs::path &appDir, const fs::path &exeName) {
     const fs::path exePath = appDir / exeName;
     const HINSTANCE result = ShellExecuteW(
         nullptr,
@@ -197,7 +199,11 @@ static bool launchApp(const fs::path &appDir, const std::wstring &exeName) {
 }
 #endif
 
+#if defined(_WIN32)
+int wmain(int argc, wchar_t **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
     InstallArgs args;
     if (!parseArgs(argc, argv, args)) {
         std::cerr << "Usage:\n"
@@ -221,30 +227,30 @@ int main(int argc, char **argv) {
     const fs::path resolvedLog = (g_updatesDir.empty() ? (logDir / "updates") : g_updatesDir) / "updater.log";
 
     appendLog(logDir, "Updater started.");
-    appendLog(logDir, "Log file: " + resolvedLog.string());
+    appendLog(logDir, "Log file: " + toUtf8(resolvedLog));
 
     // Log all arguments for diagnostics
-    if (!args.appDir.empty())       appendLog(logDir, "  --app-dir       " + args.appDir.string());
-    if (!args.newDir.empty())       appendLog(logDir, "  --new-dir       " + args.newDir.string());
-    if (!args.updatesDir.empty())   appendLog(logDir, "  --updates-dir   " + args.updatesDir.string());
+    if (!args.appDir.empty())       appendLog(logDir, "  --app-dir       " + toUtf8(args.appDir));
+    if (!args.newDir.empty())       appendLog(logDir, "  --new-dir       " + toUtf8(args.newDir));
+    if (!args.updatesDir.empty())   appendLog(logDir, "  --updates-dir   " + toUtf8(args.updatesDir));
     if (!args.exeName.empty())      appendLog(logDir, "  --exe-name      "
-                                              + std::string(args.exeName.begin(), args.exeName.end()));
-    if (!args.appImagePath.empty()) appendLog(logDir, "  --appimage-path " + args.appImagePath.string());
-    if (!args.newFilePath.empty())  appendLog(logDir, "  --new-file      " + args.newFilePath.string());
+                                              + toUtf8(args.exeName));
+    if (!args.appImagePath.empty()) appendLog(logDir, "  --appimage-path " + toUtf8(args.appImagePath));
+    if (!args.newFilePath.empty())  appendLog(logDir, "  --new-file      " + toUtf8(args.newFilePath));
     if (args.waitPid > 0)           appendLog(logDir, "  --pid           " + std::to_string(args.waitPid));
 
 #if !defined(_WIN32)
     // ── AppImage mode (Linux) ────────────────────────────────────────────────
     if (!args.appImagePath.empty()) {
         appendLog(logDir, "Mode: AppImage");
-        appendLog(logDir, "Current AppImage: " + args.appImagePath.string());
-        appendLog(logDir, "New AppImage:     " + args.newFilePath.string());
+        appendLog(logDir, "Current AppImage: " + toUtf8(args.appImagePath));
+        appendLog(logDir, "New AppImage:     " + toUtf8(args.newFilePath));
 
         waitForAppExit(logDir, args.waitPid);
 
         if (!fs::exists(args.newFilePath)) {
-            logAndStderr(logDir, "New AppImage not found: " + args.newFilePath.string());
-            showErrorDialog(resolvedLog, "Update failed: new AppImage not found at:\n" + args.newFilePath.string());
+            logAndStderr(logDir, "New AppImage not found: " + toUtf8(args.newFilePath));
+            showErrorDialog(resolvedLog, "Update failed: new AppImage not found at:\n" + toUtf8(args.newFilePath));
             return 1;
         }
 
@@ -279,7 +285,7 @@ int main(int argc, char **argv) {
                       LogLevel::Warn);
         }
 
-        appendLog(logDir, "Update applied. Relaunching: " + args.appImagePath.string());
+        appendLog(logDir, "Update applied. Relaunching: " + toUtf8(args.appImagePath));
         execl(args.appImagePath.c_str(), args.appImagePath.filename().c_str(), nullptr);
         logAndStderr(logDir, "execl failed — please relaunch manually.");
         showErrorDialog(resolvedLog, "Update applied, but TrenchKit failed to relaunch.\nPlease start it manually.");
@@ -289,9 +295,9 @@ int main(int argc, char **argv) {
 
     // ── Directory mode ───────────────────────────────────────────────────────
     appendLog(logDir, "Mode: directory");
-    appendLog(logDir, "App dir: " + args.appDir.string());
-    appendLog(logDir, "New dir: " + args.newDir.string());
-    appendLog(logDir, "Exe name: " + std::string(args.exeName.begin(), args.exeName.end()));
+    appendLog(logDir, "App dir: " + toUtf8(args.appDir));
+    appendLog(logDir, "New dir: " + toUtf8(args.newDir));
+    appendLog(logDir, "Exe name: " + toUtf8(args.exeName));
 
 #if defined(_WIN32)
     waitForAppExit(args.appDir, args.waitPid);
@@ -300,11 +306,11 @@ int main(int argc, char **argv) {
 #endif
 
     if (!fs::exists(args.newDir)) {
-        logAndStderr(logDir, "New version directory not found: " + args.newDir.string());
+        logAndStderr(logDir, "New version directory not found: " + toUtf8(args.newDir));
 #if defined(_WIN32)
         showErrorDialog(resolvedLog, L"Update failed: new version directory not found.");
 #else
-        showErrorDialog(resolvedLog, "Update failed: new version directory not found:\n" + args.newDir.string());
+        showErrorDialog(resolvedLog, "Update failed: new version directory not found:\n" + toUtf8(args.newDir));
 #endif
         return 1;
     }
@@ -339,7 +345,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 #else
-    const fs::path exePath = args.appDir / std::string(args.exeName.begin(), args.exeName.end());
+    const fs::path exePath = args.appDir / args.exeName;
 
     // fs::copy_file does not preserve execute bits — set them explicitly.
     {

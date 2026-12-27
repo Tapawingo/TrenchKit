@@ -60,7 +60,6 @@ private:
     void showInputPage();
     void showAuthPage();
     void updateFooterButtons();
-    QString formatFileSize(qint64 bytes) const;
 
     NexusModsClient *m_client;
     NexusModsAuth *m_auth;

@@ -18,9 +18,9 @@ ConflictDetailModalContent::ConflictDetailModalContent(const QString &modName,
 }
 
 void ConflictDetailModalContent::setupUi() {
-    QString modNameText = tr("<b>Mod:</b> %1").arg(m_modName);
+    QString modNameText = tr("<b>Mod:</b> %1").arg(m_modName.toHtmlEscaped());
     if (m_conflictInfo.isEntirelyOverwritten()) {
-        modNameText = tr("<b>Mod:</b> <span style='color: #f48771;'>%1</span>").arg(m_modName);
+        modNameText = tr("<b>Mod:</b> <span style='color: #f48771;'>%1</span>").arg(m_modName.toHtmlEscaped());
     }
 
     auto *modLabel = new QLabel(modNameText, this);
@@ -103,7 +103,7 @@ QString ConflictDetailModalContent::formatModListText() const {
             }
         }
 
-        text += QString("• <span%1>%2</span>%3<br>").arg(color, modName, loadOrder);
+        text += QString("• <span%1>%2</span>%3<br>").arg(color, modName.toHtmlEscaped(), loadOrder);
     }
 
     return text;

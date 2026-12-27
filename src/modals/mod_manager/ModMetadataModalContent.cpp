@@ -11,11 +11,7 @@
 
 ModMetadataModalContent::ModMetadataModalContent(const ModInfo &mod, QWidget *parent)
     : BaseModalContent(parent)
-    , m_modId(mod.id)
-    , m_priority(mod.priority)
-    , m_enabled(mod.enabled)
-    , m_numberedFileName(mod.numberedFileName)
-    , m_itchUrl(mod.itchUrl)
+    , m_original(mod)
 {
     setTitle(tr("Edit Mod Metadata"));
     setupUi(mod);
@@ -93,6 +89,7 @@ void ModMetadataModalContent::setupUi(const ModInfo &mod) {
     m_uploadDateEdit->setCalendarPopup(true);
     m_uploadDateEdit->setSpecialValueText(tr("Not Set"));
     m_uploadDateEdit->setMinimumDateTime(QDateTime());
+    m_shownUploadDate = m_uploadDateEdit->dateTime();
     formLayout->addRow(tr("Upload Date:"), m_uploadDateEdit);
 
     scrollArea->setWidget(scrollContent);
@@ -110,22 +107,21 @@ void ModMetadataModalContent::setupUi(const ModInfo &mod) {
 }
 
 ModInfo ModMetadataModalContent::getModInfo() const {
-    ModInfo mod;
-    mod.id = m_modId;
+    ModInfo mod = m_original; // Keeps everything the form does not show.
     mod.name = m_nameEdit->text();
     mod.fileName = m_fileNameEdit->text();
     mod.description = m_descriptionEdit->toPlainText();
     mod.nexusModId = m_nexusModIdEdit->text();
     mod.nexusFileId = m_nexusFileIdEdit->text();
-    mod.nexusUrl = m_nexusUrlEdit ? m_nexusUrlEdit->text().trimmed() : mod.nexusUrl;
+    mod.nexusUrl = m_nexusUrlEdit->text().trimmed();
     mod.itchGameId = m_itchGameIdEdit->text();
-    mod.itchUrl = m_itchUrlEdit ? m_itchUrlEdit->text().trimmed() : m_itchUrl;
+    mod.itchUrl = m_itchUrlEdit->text().trimmed();
     mod.version = m_versionEdit->text();
     mod.author = m_authorEdit->text();
     mod.installDate = m_installDateEdit->dateTime();
-    mod.uploadDate = m_uploadDateEdit->dateTime();
-    mod.priority = m_priority;
-    mod.enabled = m_enabled;
-    mod.numberedFileName = m_numberedFileName;
+    // The field shows today for an unknown date; saving that would hide updates.
+    if (m_uploadDateEdit->dateTime() != m_shownUploadDate) {
+        mod.uploadDate = m_uploadDateEdit->dateTime();
+    }
     return mod;
 }

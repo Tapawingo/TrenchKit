@@ -31,6 +31,7 @@ struct ConflictInfo {
     QStringList allConflictingFilePaths; ///< All shared paths regardless of direction.
     QSet<QString> overwrittenFilePaths; ///< Paths where a higher-priority mod wins over this mod.
     int fileConflictCount = 0;
+    bool notChecked = false; ///< The file list of the pak could not be read, so conflicts are unknown.
 
     bool hasConflicts() const { return !conflictingModIds.isEmpty(); }
     /**
@@ -61,33 +62,19 @@ public:
      * @brief Returns the cached conflict summary for @p modId, or a default if not yet scanned.
      */
     [[nodiscard]] ConflictInfo getConflictInfo(const QString &modId) const;
-    /**
-     * @brief Returns true if the cached data shows any conflicts for @p modId.
-     */
-    [[nodiscard]] bool hasConflicts(const QString &modId) const;
-    /**
-     * @brief Discards the in-memory conflict cache; next @c scanForConflicts() re-reads paks.
-     */
-    void invalidateCache();
-
 public slots:
     /**
      * @brief Starts an async scan; emits @c scanComplete when finished.
+     *
+     * A call during a scan makes another one follow, so the last result always matches the current list.
      */
     void scanForConflicts();
-    void cancelScan();
 
 signals:
-    void scanStarted();
-    /**
-     * @brief Emitted periodically during the scan; @p current and @p total are mod counts.
-     */
-    void scanProgress(int current, int total);
     /**
      * @brief Emitted when the scan finishes successfully with the full conflict map.
      */
     void scanComplete(QMap<QString, ConflictInfo> conflicts);
-    void scanCancelled();
     void errorOccurred(QString message);
 
 private slots:
@@ -101,7 +88,8 @@ private:
         QStringList filePaths;
     };
 
-    struct PersistentModCache {
+    /// File list of a pak, reused by later scans while the pak has not changed.
+    struct CachedFileList {
         QString fileName;
         QDateTime lastModified;
         qint64 fileSize;
@@ -111,28 +99,23 @@ private:
     struct ScanInput {
         QList<ModInfo> mods;
         QString modsStoragePath;
-        QMap<QString, PersistentModCache> persistentCache;
+        QMap<QString, CachedFileList> fileLists;
     };
 
     struct ScanResult {
         QMap<QString, ConflictInfo> conflicts;
-        QMap<QString, PersistentModCache> updatedCache;
+        QMap<QString, CachedFileList> fileLists;
     };
 
     static ScanResult detectConflictsWorker(const ScanInput &input);
 
-    void loadPersistentCache();
-    void savePersistentCache();
-    QString getCacheFilePath() const;
-    bool hasModChanged(const QString &pakPath, const PersistentModCache &cached) const;
-
     ModManager *m_modManager;
     QFutureWatcher<ScanResult> *m_scanWatcher;
     QMap<QString, ConflictInfo> m_conflictCache;
-    QMap<QString, PersistentModCache> m_persistentCache;
+    QMap<QString, CachedFileList> m_fileLists;
     mutable QMutex m_cacheMutex;
-    mutable QMutex m_persistentCacheMutex;
     bool m_isScanning = false;
+    bool m_rescanNeeded = false;
 };
 
 #endif // MODCONFLICTDETECTOR_H

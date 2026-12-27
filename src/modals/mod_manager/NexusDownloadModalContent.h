@@ -51,11 +51,6 @@ public:
                                       ModalManager *modalManager,
                                       QWidget *parent = nullptr);
 
-    QStringList getDownloadedFilePaths() const { return m_downloadedFilePaths; }
-    QList<NexusFileInfo> getDownloadedFiles() const { return m_downloadedFiles; }
-    QString getModId() const { return m_currentModId; }
-    QString getAuthor() const { return m_author; }
-    QString getDescription() const { return m_description; }
     QList<NexusDownloadResult> getDownloadResults() const { return m_results; }
 
 private slots:
@@ -94,15 +89,18 @@ private:
     void showInputPage();
     void showAuthPage();
     void showDownloadPage();
+    /// True while no queue is running here; signals then belong to another user of the shared client.
+    bool isIdle() const { return m_currentModIndex >= m_pendingMods.size(); }
+    void startQueue();
     void startDownloadProcess();
     void startNextDownload();
+    void startNextFile();
     void startNextMod();
     void ensureBrowserPage();
     void showBrowserPage();
     void startBrowserDownload();
     QString generateTempPath(const QString &fileName) const;
     void updateFooterButtons();
-    QString formatFileSize(qint64 bytes) const;
 
     NexusModsClient *m_client;
     NexusModsAuth *m_auth;
@@ -120,15 +118,13 @@ private:
     QLabel *m_inputInstructionLabel;
     QLabel *m_authInstructionLabel;
 
-    QStringList m_selectedFileIds;
     QList<NexusFileInfo> m_selectedFiles;
-    QStringList m_downloadedFilePaths;
-    QList<NexusFileInfo> m_downloadedFiles;
     int m_currentDownloadIndex;
 
     QList<PendingMod> m_pendingMods;
     int m_currentModIndex = 0;
     QList<NexusDownloadResult> m_results;
+    QStringList m_errors; ///< One line per failed download, shown when the queue is done.
 
     QString m_currentModId;
     QString m_currentFileId;

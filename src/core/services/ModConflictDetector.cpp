@@ -3,13 +3,9 @@
 #include "core/utils/PakFileReader.h"
 #include <QtConcurrent>
 #include <QDebug>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonArray>
-#include <QFile>
-#include <QStandardPaths>
 #include <QFileInfo>
 #include <QDir>
+#include <QRegularExpression>
 #include <algorithm>
 
 ModConflictDetector::ModConflictDetector(ModManager *modManager, QObject *parent)
@@ -19,8 +15,6 @@ ModConflictDetector::ModConflictDetector(ModManager *modManager, QObject *parent
 {
     connect(m_scanWatcher, &QFutureWatcher<ScanResult>::finished,
             this, &ModConflictDetector::onScanComplete);
-
-    loadPersistentCache();
 }
 
 ModConflictDetector::~ModConflictDetector() {
@@ -35,18 +29,9 @@ ConflictInfo ModConflictDetector::getConflictInfo(const QString &modId) const {
     return m_conflictCache.value(modId);
 }
 
-bool ModConflictDetector::hasConflicts(const QString &modId) const {
-    QMutexLocker locker(&m_cacheMutex);
-    return m_conflictCache.contains(modId) && m_conflictCache[modId].hasConflicts();
-}
-
-void ModConflictDetector::invalidateCache() {
-    QMutexLocker locker(&m_cacheMutex);
-    m_conflictCache.clear();
-}
-
 void ModConflictDetector::scanForConflicts() {
     if (m_isScanning) {
+        m_rescanNeeded = true; // The running scan works on an older list.
         return;
     }
 
@@ -57,14 +42,9 @@ void ModConflictDetector::scanForConflicts() {
     ScanInput input;
     input.mods = m_modManager->getMods();
     input.modsStoragePath = m_modManager->getModsStoragePath();
-
-    {
-        QMutexLocker locker(&m_persistentCacheMutex);
-        input.persistentCache = m_persistentCache;
-    }
+    input.fileLists = m_fileLists;
 
     m_isScanning = true;
-    emit scanStarted();
 
     QFuture<ScanResult> future =
         QtConcurrent::run(&ModConflictDetector::detectConflictsWorker, input);
@@ -72,20 +52,8 @@ void ModConflictDetector::scanForConflicts() {
     m_scanWatcher->setFuture(future);
 }
 
-void ModConflictDetector::cancelScan() {
-    if (m_scanWatcher && m_scanWatcher->isRunning()) {
-        m_scanWatcher->cancel();
-        emit scanCancelled();
-    }
-}
-
 void ModConflictDetector::onScanComplete() {
     m_isScanning = false;
-
-    if (m_scanWatcher->isCanceled()) {
-        emit scanCancelled();
-        return;
-    }
 
     ScanResult result = m_scanWatcher->result();
 
@@ -94,15 +62,28 @@ void ModConflictDetector::onScanComplete() {
         m_conflictCache = result.conflicts;
     }
 
-    {
-        QMutexLocker locker(&m_persistentCacheMutex);
-        m_persistentCache = result.updatedCache;
-    }
-
-    savePersistentCache();
+    m_fileLists = result.fileLists;
 
     emit scanComplete(result.conflicts);
+
+    if (m_rescanNeeded) {
+        m_rescanNeeded = false;
+        scanForConflicts();
+    }
 }
+
+namespace {
+
+/// Where the game sees a file: two paks may name the same one through different mount points.
+QString gamePath(const QString &mountPoint, const QString &path) {
+    QString full = mountPoint + "/" + path;
+    full.replace('\\', '/');
+    full = QDir::cleanPath(full);
+    static const QRegularExpression aboveRoot(QStringLiteral("^(?:\\.\\./|/)+"));
+    return full.remove(aboveRoot);
+}
+
+} // namespace
 
 ModConflictDetector::ScanResult ModConflictDetector::detectConflictsWorker(const ScanInput &input)
 {
@@ -120,8 +101,8 @@ ModConflictDetector::ScanResult ModConflictDetector::detectConflictsWorker(const
         QStringList filePaths;
         bool usedCache = false;
 
-        if (input.persistentCache.contains(mod.id)) {
-            const PersistentModCache &cached = input.persistentCache[mod.id];
+        if (input.fileLists.contains(mod.id)) {
+            const CachedFileList &cached = input.fileLists[mod.id];
 
             if (cached.fileName == mod.fileName &&
                 fileInfo.exists() &&
@@ -130,7 +111,7 @@ ModConflictDetector::ScanResult ModConflictDetector::detectConflictsWorker(const
                 filePaths = cached.filePaths;
                 usedCache = true;
 
-                result.updatedCache[mod.id] = cached;
+                result.fileLists[mod.id] = cached;
             }
         }
 
@@ -138,26 +119,26 @@ ModConflictDetector::ScanResult ModConflictDetector::detectConflictsWorker(const
             auto parseResult = PakFileReader::extractFilePaths(pakPath);
 
             if (parseResult.success) {
-                filePaths = parseResult.filePaths;
+                for (const QString &path : std::as_const(parseResult.filePaths)) {
+                    filePaths.append(gamePath(parseResult.mountPoint, path));
+                }
 
-                PersistentModCache newCache;
+                CachedFileList newCache;
                 newCache.fileName = mod.fileName;
                 newCache.lastModified = fileInfo.lastModified();
                 newCache.fileSize = fileInfo.size();
                 newCache.filePaths = filePaths;
-                result.updatedCache[mod.id] = newCache;
+                result.fileLists[mod.id] = newCache;
             } else {
-                qDebug() << "Failed to parse" << mod.fileName << ":" << parseResult.error;
+                qWarning() << "Failed to parse" << mod.fileName << ":" << parseResult.error;
+                result.conflicts[mod.id].notChecked = true;
             }
         }
 
         if (!filePaths.isEmpty()) {
             filePaths.erase(std::remove_if(filePaths.begin(), filePaths.end(),
                 [](const QString &path) {
-                    QString normalized = path;
-                    normalized.replace('\\', '/');
-                    normalized = normalized.toLower();
-                    return normalized.endsWith(QStringLiteral("mod/manifest.xml"));
+                    return path.endsWith(QStringLiteral("mod/manifest.xml"), Qt::CaseInsensitive);
                 }),
                 filePaths.end());
         }
@@ -172,10 +153,13 @@ ModConflictDetector::ScanResult ModConflictDetector::detectConflictsWorker(const
         }
     }
 
+    // The game ignores upper and lower case in paths.
     QMap<QString, QList<const ModFileCache*>> fileToMods;
+    QHash<QString, QString> displayPaths;
     for (const ModFileCache &cache : modCaches) {
         for (const QString &filePath : cache.filePaths) {
-            fileToMods[filePath].append(&cache);
+            fileToMods[filePath.toLower()].append(&cache);
+            displayPaths.insert(filePath.toLower(), filePath);
         }
     }
 
@@ -190,7 +174,7 @@ ModConflictDetector::ScanResult ModConflictDetector::detectConflictsWorker(const
                 return a->priority < b->priority;
             });
 
-        const QString &conflictingFile = it.key();
+        const QString conflictingFile = displayPaths.value(it.key());
         const ModFileCache *winnerMod = modList.last();
 
         for (const ModFileCache *mod : modList) {
@@ -221,103 +205,4 @@ ModConflictDetector::ScanResult ModConflictDetector::detectConflictsWorker(const
     }
 
     return result;
-}
-
-QString ModConflictDetector::getCacheFilePath() const {
-    QString appDataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    QDir appDataDir(appDataPath);
-    if (!appDataDir.exists()) {
-        appDataDir.mkpath(".");
-    }
-    return appDataPath + "/conflict_cache.json";
-}
-
-void ModConflictDetector::loadPersistentCache() {
-    QMutexLocker locker(&m_persistentCacheMutex);
-
-    QString cachePath = getCacheFilePath();
-    QFile file(cachePath);
-
-    if (!file.open(QIODevice::ReadOnly)) {
-        return;
-    }
-
-    QByteArray data = file.readAll();
-    file.close();
-
-    QJsonDocument doc = QJsonDocument::fromJson(data);
-    if (!doc.isObject()) {
-        return;
-    }
-
-    QJsonObject root = doc.object();
-    int version = root["version"].toInt();
-
-    if (version != 1) {
-        return;
-    }
-
-    QJsonObject modsObj = root["mods"].toObject();
-
-    for (auto it = modsObj.constBegin(); it != modsObj.constEnd(); ++it) {
-        QString modId = it.key();
-        QJsonObject modObj = it.value().toObject();
-
-        PersistentModCache cache;
-        cache.fileName = modObj["fileName"].toString();
-        cache.lastModified = QDateTime::fromString(modObj["lastModified"].toString(), Qt::ISODate);
-        cache.fileSize = modObj["fileSize"].toVariant().toLongLong();
-
-        QJsonArray filePathsArray = modObj["filePaths"].toArray();
-        for (const QJsonValue &value : filePathsArray) {
-            cache.filePaths.append(value.toString());
-        }
-
-        m_persistentCache[modId] = cache;
-    }
-
-    qDebug() << "Loaded persistent cache with" << m_persistentCache.size() << "mods";
-}
-
-void ModConflictDetector::savePersistentCache() {
-    QMutexLocker locker(&m_persistentCacheMutex);
-
-    QJsonObject root;
-    root["version"] = 1;
-
-    QJsonObject modsObj;
-
-    for (auto it = m_persistentCache.constBegin(); it != m_persistentCache.constEnd(); ++it) {
-        QString modId = it.key();
-        const PersistentModCache &cache = it.value();
-
-        QJsonObject modObj;
-        modObj["fileName"] = cache.fileName;
-        modObj["lastModified"] = cache.lastModified.toString(Qt::ISODate);
-        modObj["fileSize"] = cache.fileSize;
-
-        QJsonArray filePathsArray;
-        for (const QString &filePath : cache.filePaths) {
-            filePathsArray.append(filePath);
-        }
-        modObj["filePaths"] = filePathsArray;
-
-        modsObj[modId] = modObj;
-    }
-
-    root["mods"] = modsObj;
-
-    QJsonDocument doc(root);
-    QString cachePath = getCacheFilePath();
-    QFile file(cachePath);
-
-    if (!file.open(QIODevice::WriteOnly)) {
-        qDebug() << "Failed to save persistent cache:" << file.errorString();
-        return;
-    }
-
-    file.write(doc.toJson());
-    file.close();
-
-    qDebug() << "Saved persistent cache with" << m_persistentCache.size() << "mods";
 }

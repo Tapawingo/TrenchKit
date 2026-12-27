@@ -31,7 +31,6 @@ public:
      * @brief Appends a new log row; oldest rows are discarded beyond @c MAX_LOG_ENTRIES.
      */
     void addLogEntry(const QString &message, LogLevel level = LogLevel::Info);
-    void clearLog();
 
 protected:
     void changeEvent(QEvent *event) override;

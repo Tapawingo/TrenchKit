@@ -157,8 +157,12 @@ void LaunchWidget::onLaunchWithoutMods() {
             m_modsToRestore = m_modManager->pendingRestore() + enabledModIds;
             // Kept on disk too: TrenchKit may be closed before the game is.
             m_modManager->setPendingRestore(m_modsToRestore);
-            for (const QString &modId : enabledModIds) {
-                m_modManager->disableMod(modId);
+            if (!m_modManager->disableMods(enabledModIds)) {
+                const QStringList modIds = m_modsToRestore;
+                m_modsToRestore.clear();
+                restoreMods(modIds, {});
+                emit errorOccurred(tr("Foxhole was not started because some mods could not be disabled."));
+                return;
             }
         }
 
@@ -315,12 +319,16 @@ void LaunchWidget::restoreDisabledMods() {
     }
 
     // Taken over up front: the poll timer must not start a second restore while the first is running.
-    const QStringList modIds = m_modsToRestore;
+    // The manager's list counts: it is empty if a profile was loaded while the game was running.
+    const QStringList modIds = m_modManager->pendingRestore();
     m_modsToRestore.clear();
 
     if (m_waitingModal) {
         m_waitingModal->reject();
         m_waitingModal = nullptr;
+    }
+    if (modIds.isEmpty()) {
+        return;
     }
 
     restoreMods(modIds, [this](int restored) {

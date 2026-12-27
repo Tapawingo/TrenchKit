@@ -51,6 +51,10 @@ public:
     void setPreferredSize(const QSize &size);
     QSize preferredSize() const { return m_preferredSize; }
 
+    /// False: keys and clicks outside do not close the modal, only code does.
+    void setDismissible(bool dismissible) { m_dismissible = dismissible; }
+    bool isDismissible() const { return m_dismissible; }
+
 public slots:
     virtual void accept();
     virtual void reject();
@@ -87,6 +91,7 @@ protected:
 private:
     void setupLayout();
 
+    bool m_dismissible = true;
     Result m_result = Result::Rejected;
     QLabel *m_titleLabel;
     QWidget *m_headerWidget;

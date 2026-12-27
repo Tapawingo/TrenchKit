@@ -32,6 +32,7 @@ void BaseModalContent::setupLayout() {
     headerLayout->setSpacing(0);
 
     m_titleLabel = new QLabel(m_headerWidget);
+    m_titleLabel->setTextFormat(Qt::PlainText);
     m_titleLabel->setStyleSheet(QString("QLabel { font-size: 14px; font-weight: bold; color: %1; }")
                                 .arg(Theme::Colors::TEXT_PRIMARY));
     headerLayout->addWidget(m_titleLabel, 0, Qt::AlignVCenter);

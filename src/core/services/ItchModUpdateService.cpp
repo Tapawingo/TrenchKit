@@ -55,59 +55,15 @@ void ItchModUpdateService::checkAllModsForUpdates() {
     m_currentModIndex = 0;
     m_totalMods = m_modsToCheck.size();
     m_updatesFound = 0;
+    m_lastError.clear();
     m_isChecking = true;
 
-    emit checkStarted();
-
     processNextMod();
-}
-
-void ItchModUpdateService::checkModForUpdate(const QString &modId) {
-    if (m_isChecking) {
-        qWarning() << "Update check already in progress";
-        return;
-    }
-
-    if (!m_modManager) {
-        emit errorOccurred("ModManager not available");
-        return;
-    }
-
-    ModInfo mod = m_modManager->getMod(modId);
-    if (mod.id.isEmpty() || mod.itchGameId.isEmpty()) {
-        emit errorOccurred("Mod not found or no itch game ID");
-        return;
-    }
-
-    m_modsToCheck.clear();
-    m_modsToCheck.append(mod);
-    m_currentModIndex = 0;
-    m_totalMods = 1;
-    m_updatesFound = 0;
-    m_isChecking = true;
-
-    emit checkStarted();
-
-    processNextMod();
-}
-
-void ItchModUpdateService::cancelCheck() {
-    if (!m_isChecking) {
-        return;
-    }
-
-    m_rateLimitTimer.stop();
-    m_isChecking = false;
-    m_modsToCheck.clear();
-    m_currentModIndex = 0;
-
-    emit checkComplete(m_updatesFound);
 }
 
 void ItchModUpdateService::processNextMod() {
     if (m_currentModIndex >= m_modsToCheck.size()) {
-        m_isChecking = false;
-        emit checkComplete(m_updatesFound);
+        finishCheck();
         return;
     }
 
@@ -115,6 +71,14 @@ void ItchModUpdateService::processNextMod() {
     emit checkProgress(m_currentModIndex + 1, m_totalMods);
 
     m_itchClient->getGameUploads(mod.itchGameId);
+}
+
+void ItchModUpdateService::finishCheck() {
+    m_isChecking = false;
+    if (!m_lastError.isEmpty()) {
+        emit errorOccurred(m_lastError);
+    }
+    emit checkComplete(m_updatesFound);
 }
 
 bool ItchModUpdateService::isCurrentRequest(const QString &gameId) const {
@@ -128,7 +92,12 @@ void ItchModUpdateService::onUploadsReceived(const QString &gameId, const QList<
     }
 
     const ModInfo &mod = m_modsToCheck[m_currentModIndex];
-    QDateTime currentDate = mod.uploadDate.isValid() ? mod.uploadDate : mod.installDate;
+    QDateTime currentDate = mod.uploadDate;
+    if (!currentDate.isValid()) {
+        // itch.io sends UTC without saying so, and the upload dates keep those numbers.
+        const QDateTime utc = mod.installDate.toUTC();
+        currentDate = QDateTime(utc.date(), utc.time());
+    }
 
     QList<ItchUploadInfo> candidateUploads =
         findCandidateUploads(uploads, currentDate, mod.ignoredItchUploadIds);
@@ -150,12 +119,11 @@ void ItchModUpdateService::onError(const QString &gameId, const QString &error) 
     }
 
     qDebug() << "Itch update check error:" << error;
+    m_lastError = m_modsToCheck[m_currentModIndex].name + QStringLiteral(": ") + error;
 
     // Without a key or while rate limited every further request fails too.
-    if (!m_itchClient->hasApiKey() || error.contains(QStringLiteral("429"))) {
-        m_isChecking = false;
-        emit errorOccurred(error);
-        emit checkComplete(m_updatesFound);
+    if (!m_itchClient->hasApiKey() || error.contains(QStringLiteral("HTTP 429"))) {
+        finishCheck();
         return;
     }
 
@@ -215,18 +183,14 @@ QList<ItchUploadInfo> ItchModUpdateService::findCandidateUploads(
             continue;
         }
 
-        QDateTime uploadDate = upload.updatedAt.isValid() ? upload.updatedAt : upload.createdAt;
-
-        if (isUpdateAvailable(currentDate, uploadDate)) {
+        if (isUpdateAvailable(currentDate, upload.createdAt)) {
             candidates.append(upload);
         }
     }
 
     std::sort(candidates.begin(), candidates.end(),
               [](const ItchUploadInfo &a, const ItchUploadInfo &b) {
-        QDateTime dateA = a.updatedAt.isValid() ? a.updatedAt : a.createdAt;
-        QDateTime dateB = b.updatedAt.isValid() ? b.updatedAt : b.createdAt;
-        return dateA > dateB;
+        return a.createdAt > b.createdAt;
     });
 
     return candidates;

@@ -84,6 +84,10 @@ void ModalOverlay::paintEvent(QPaintEvent *event) {
 }
 
 void ModalOverlay::keyPressEvent(QKeyEvent *event) {
+    if (!m_content->isDismissible()) {
+        event->accept();
+        return;
+    }
     if (event->key() == Qt::Key_Escape) {
         m_content->reject();
         event->accept();
@@ -102,7 +106,7 @@ void ModalOverlay::keyPressEvent(QKeyEvent *event) {
 
 void ModalOverlay::mousePressEvent(QMouseEvent *event) {
     QRect containerGeometry = m_container->geometry();
-    if (!containerGeometry.contains(event->pos())) {
+    if (m_content->isDismissible() && !containerGeometry.contains(event->pos())) {
         m_content->reject();
         event->accept();
     } else {

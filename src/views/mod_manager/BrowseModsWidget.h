@@ -5,6 +5,8 @@
 #ifndef BROWSEMODSWIDGET_H
 #define BROWSEMODSWIDGET_H
 
+#include "ModInstallHelper.h"
+#include <QElapsedTimer>
 #include <QWidget>
 #include <QUrl>
 #include <QList>
@@ -18,6 +20,7 @@ class QPushButton;
 class QLabel;
 class QVBoxLayout;
 struct ItchUploadInfo;
+struct NexusFileInfo;
 
 /// @brief Full page (swapped into @c MainWindow::ui->bodyStack, like Settings) for browsing and
 /// installing mods from NexusMods or itch.io's own pages without leaving TrenchKit.
@@ -38,10 +41,11 @@ signals:
 
 private slots:
     void onNxmLinkRequested(const QUrl &url);
-    void onFileDownloaded(const QString &filePath, const QString &suggestedFileName);
+    void onFileDownloaded(const QString &filePath, const QString &suggestedFileName, const QUrl &page);
     void onDownloadFailed(const QString &reason);
 
-    void onNexusModInfoReceived(const QString &author, const QString &description, const QString &version);
+    void onNexusModInfoReceived(const QString &author, const QString &description);
+    void onNexusModFilesReceived(const QString &modId, const QList<NexusFileInfo> &files);
     void onNexusDownloadLinkReceived(const QString &url);
     void onNexusDownloadProgress(qint64 received, qint64 total);
     void onNexusDownloadFinished(const QString &savePath);
@@ -59,6 +63,9 @@ private:
     void navigateToSource(Source source);
     void updateTabStyles();
     void resetItchPending();
+    /// True while the Nexus client works on an earlier download; its details must not be overwritten.
+    bool isNexusBusy() const;
+    void install(const QString &filePath, const ModInstallHelper::Metadata &meta);
 
     NexusModsClient *m_nexusClient = nullptr;
     ItchClient *m_itchClient = nullptr;
@@ -76,6 +83,7 @@ private:
     /// What the in-flight NexusModsClient::getModInfo() call, if any, is for.
     enum class NexusPendingKind { None, NxmRedeem, DirectDownload };
     NexusPendingKind m_nexusPendingKind = NexusPendingKind::None;
+    QElapsedTimer m_nexusActivity; ///< Time since the pending download last made progress.
 
     // In-flight NexusModsClient context; empty modId means nothing pending.
     QString m_pendingNxmModId;
@@ -86,6 +94,7 @@ private:
     QString m_pendingNxmAuthor;
     QString m_pendingNxmDescription;
     QString m_pendingNxmVersion;
+    bool m_waitingForNexusFiles = false; ///< An update check may ask for the same list earlier.
     QString m_pendingNexusDirectFilePath; ///< DirectDownload only: file already captured.
 
     // In-flight itch.io metadata lookup for a captured direct download.

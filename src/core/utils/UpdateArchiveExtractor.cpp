@@ -1,4 +1,5 @@
 #include "UpdateArchiveExtractor.h"
+#include "ArchiveEntryName.h"
 
 #include <QDir>
 #include <QFile>
@@ -65,12 +66,11 @@ bool UpdateArchiveExtractor::extractArchive(const QString &archivePath,
             return false;
         }
 
-        const char *entryName = archive_entry_pathname(entry);
-        if (!entryName) {
+        const QString entryPath = archiveEntryName(entry).replace(u'\\', u'/');
+        if (entryPath.isEmpty()) {
             continue;
         }
 
-        const QString entryPath = QString::fromUtf8(entryName).replace(u'\\', u'/');
         const QString cleanPath = QDir::cleanPath(entryPath);
         if (cleanPath.startsWith(QLatin1String("..")) || QDir::isAbsolutePath(cleanPath) || cleanPath.contains(u':')) {
             archive_read_data_skip(a);

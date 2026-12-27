@@ -1,5 +1,6 @@
 #include "ItchClient.h"
 #include "core/utils/AbortReply.h"
+#include "core/utils/NetworkError.h"
 #include <QSettings>
 #include <QStringList>
 #include <QNetworkRequest>
@@ -8,9 +9,24 @@
 #include <QJsonObject>
 #include <QFileInfo>
 
+namespace {
+const QString kInvalidKey = QStringLiteral("Invalid API key. Please authenticate again.");
+}
+
+QString ItchClient::responseError(const QJsonObject &body) {
+    QStringList errors;
+    for (const QJsonValue &error : body[QStringLiteral("errors")].toArray()) {
+        errors.append(error.toString());
+    }
+    return errors.contains(QStringLiteral("invalid key")) ? kInvalidKey : errors.join(QStringLiteral(", "));
+}
+
 ItchClient::ItchClient(QObject *parent)
     : QObject(parent)
 {
+    connect(&m_download, &FileDownload::progress, this, &ItchClient::downloadProgress);
+    connect(&m_download, &FileDownload::finished, this, &ItchClient::downloadFinished);
+    connect(&m_download, &FileDownload::failed, this, &ItchClient::errorOccurred);
     loadApiKey();
 }
 
@@ -62,7 +78,7 @@ void ItchClient::getGameId(const QString &creator, const QString &gameName) {
             if (httpStatus == 404) {
                 emit errorOccurred(QStringLiteral("Game not found. Check URL and try again."));
             } else {
-                emit errorOccurred(formatNetworkError(QStringLiteral("Failed to fetch game ID"), reply, body));
+                emit errorOccurred(formatNetworkError(QStringLiteral("Failed to fetch game ID"), reply, body, m_apiKey));
             }
             reply->deleteLater();
             return;
@@ -111,20 +127,15 @@ void ItchClient::getGameUploads(const QString &gameId) {
     QNetworkReply *reply = m_nam.get(makeRequest(url));
 
     connect(reply, &QNetworkReply::finished, this, [this, reply, gameId]() {
-        const auto fail = [this, &gameId](const QString &message) {
-            emit uploadsFailed(gameId, message);
-            emit errorOccurred(message);
-        };
-
         const QByteArray body = reply->readAll();
         const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401 || httpStatus == 403) {
                 clearApiKey();
-                emit uploadsFailed(gameId, QStringLiteral("Invalid API key. Please authenticate again."));
+                emit uploadsFailed(gameId, kInvalidKey);
             } else {
-                emit uploadsFailed(gameId, formatNetworkError(QStringLiteral("Failed to fetch uploads"), reply, body));
+                emit uploadsFailed(gameId, formatNetworkError(QStringLiteral("Failed to fetch uploads"), reply, body, m_apiKey));
             }
             reply->deleteLater();
             return;
@@ -138,6 +149,15 @@ void ItchClient::getGameUploads(const QString &gameId) {
         }
 
         QJsonObject rootObj = doc.object();
+        if (const QString error = responseError(rootObj); !error.isEmpty()) {
+            if (error == kInvalidKey) {
+                clearApiKey();
+            }
+            emit uploadsFailed(gameId, error);
+            reply->deleteLater();
+            return;
+        }
+
         QJsonArray uploadsArray = rootObj["uploads"].toArray();
         QList<ItchUploadInfo> uploads;
 
@@ -174,9 +194,9 @@ void ItchClient::getDownloadLink(const QString &uploadId) {
         if (reply->error() != QNetworkReply::NoError) {
             if (httpStatus == 401 || httpStatus == 403) {
                 clearApiKey();
-                emit errorOccurred(QStringLiteral("Invalid API key. Please authenticate again."));
+                emit errorOccurred(kInvalidKey);
             } else {
-                emit errorOccurred(formatNetworkError(QStringLiteral("Failed to get download link"), reply, body));
+                emit errorOccurred(formatNetworkError(QStringLiteral("Failed to get download link"), reply, body, m_apiKey));
             }
             reply->deleteLater();
             return;
@@ -190,6 +210,14 @@ void ItchClient::getDownloadLink(const QString &uploadId) {
         }
 
         QJsonObject linkObj = doc.object();
+        if (const QString error = responseError(linkObj); !error.isEmpty()) {
+            if (error == kInvalidKey) {
+                clearApiKey();
+            }
+            emit errorOccurred(error);
+            reply->deleteLater();
+            return;
+        }
 
         if (!linkObj.contains("url")) {
             emit errorOccurred(QStringLiteral("Download URL not found in response"));
@@ -204,68 +232,11 @@ void ItchClient::getDownloadLink(const QString &uploadId) {
 }
 
 void ItchClient::downloadFile(const QUrl &url, const QString &savePath) {
-    cancelDownload();
-
-    m_downloadFile.setFileName(savePath);
-    if (!m_downloadFile.open(QIODevice::WriteOnly)) {
-        emit errorOccurred(QStringLiteral("Failed to create file: ") + savePath);
-        return;
-    }
-
-    m_downloadReply = m_nam.get(makeRequest(url, false));
-
-    connect(m_downloadReply, &QNetworkReply::downloadProgress,
-            this, &ItchClient::downloadProgress);
-
-    connect(m_downloadReply, &QNetworkReply::readyRead, this, [this]() {
-        if (m_downloadReply && m_downloadFile.isOpen()) {
-            m_downloadFile.write(m_downloadReply->readAll());
-        }
-    });
-
-    connect(m_downloadReply, &QNetworkReply::finished, this, [this, savePath]() {
-        if (!m_downloadReply) {
-            return;
-        }
-
-        QNetworkReply *reply = m_downloadReply;
-        m_downloadReply = nullptr;
-
-        if (m_downloadFile.isOpen()) {
-            m_downloadFile.write(reply->readAll());
-            m_downloadFile.close();
-        }
-
-        if (reply->error() != QNetworkReply::NoError) {
-            const QByteArray body;  // Body already written to file
-            emit errorOccurred(formatNetworkError(QStringLiteral("Download failed"), reply, body));
-
-            // Clean up partial file
-            if (QFile::exists(savePath)) {
-                QFile::remove(savePath);
-            }
-
-            reply->deleteLater();
-            return;
-        }
-
-        emit downloadFinished(savePath);
-        reply->deleteLater();
-    });
+    m_download.start(m_nam, makeRequest(url, false), savePath, m_apiKey);
 }
 
 void ItchClient::cancelDownload() {
-    abortReply(m_downloadReply, this);
-
-    if (m_downloadFile.isOpen()) {
-        QString filePath = m_downloadFile.fileName();
-        m_downloadFile.close();
-
-        // Remove partial download
-        if (QFile::exists(filePath)) {
-            QFile::remove(filePath);
-        }
-    }
+    m_download.cancel();
 }
 
 QNetworkRequest ItchClient::makeRequest(const QUrl &url, bool useAuth) const {
@@ -279,37 +250,4 @@ QNetworkRequest ItchClient::makeRequest(const QUrl &url, bool useAuth) const {
     }
 
     return request;
-}
-
-QString ItchClient::formatNetworkError(const QString &context,
-                                      QNetworkReply *reply,
-                                      const QByteArray &body) const {
-    QStringList parts;
-    parts << context;
-
-    if (reply) {
-        const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (httpStatus > 0) {
-            parts << QStringLiteral("HTTP %1").arg(httpStatus);
-        }
-
-        const QString err = reply->errorString().trimmed();
-        if (!err.isEmpty()) {
-            parts << err;
-        }
-    }
-
-    const QString snippet = QString::fromUtf8(body.left(200)).trimmed();
-    if (!snippet.isEmpty()) {
-        QString cleaned = snippet;
-        cleaned.replace('\n', ' ');
-        cleaned.replace('\r', ' ');
-        parts << QStringLiteral("Response: %1").arg(cleaned);
-    }
-
-    QString message = parts.join(QStringLiteral(" - "));
-    if (!m_apiKey.isEmpty()) {
-        message.replace(m_apiKey, QStringLiteral("***")); // The key is part of the URL Qt puts in its error text.
-    }
-    return message;
 }

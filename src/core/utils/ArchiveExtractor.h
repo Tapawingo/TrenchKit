@@ -78,7 +78,6 @@ private:
     ArchiveFormat detectFormat(const QString &filePath) const;
     ArchiveFormat detectFormatBySignature(const QString &filePath) const;
     ExtractResult extractWithLibarchive(const QString &archivePath, const CancelToken *cancel);
-    ExtractResult extractWithZip(const QString &archivePath, const CancelToken *cancel);
     bool isPakFile(const QString &fileName) const;
     QString createTempDir() const;
 };

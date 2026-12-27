@@ -95,25 +95,14 @@ void InstallPathWidget::retranslateUi() {
 
 void InstallPathWidget::setupConnections() {
     connect(m_browseButton, &QPushButton::clicked, this, &InstallPathWidget::onBrowseClicked);
-    connect(m_pathLineEdit, &QLineEdit::textChanged, this, &InstallPathWidget::onPathEdited);
+    connect(m_pathLineEdit, &QLineEdit::editingFinished, this, &InstallPathWidget::onPathEdited);
     connect(m_detectionWatcher, &QFutureWatcher<QString>::finished, this, &InstallPathWidget::onDetectionComplete);
     connect(m_loadingTimer, &QTimer::timeout, this, &InstallPathWidget::updateLoadingAnimation);
 }
 
-QString InstallPathWidget::installPath() const {
-    return m_currentPath;
-}
-
 void InstallPathWidget::setInstallPath(const QString &path) {
-    // setText() alone would trigger textChanged -> onPathEdited() -> validatePath(), which
-    // would then run again explicitly below, firing validPathSelected() twice per call.
-    const QSignalBlocker blocker(m_pathLineEdit);
     m_pathLineEdit->setText(path);
     validatePath(path);
-}
-
-bool InstallPathWidget::isValidPath() const {
-    return m_isValid;
 }
 
 void InstallPathWidget::onBrowseClicked() {
@@ -129,8 +118,13 @@ void InstallPathWidget::onBrowseClicked() {
     }
 }
 
-void InstallPathWidget::onPathEdited(const QString &text) {
-    validatePath(text);
+void InstallPathWidget::onPathEdited() {
+    const auto normalized = [](const QString &path) { return QDir::cleanPath(QDir::fromNativeSeparators(path)); };
+    const QString path = m_pathLineEdit->text();
+    if (m_isValid && normalized(path) == normalized(m_currentPath)) {
+        return; // Every valid path starts a scan of the game folder.
+    }
+    validatePath(path);
 }
 
 void InstallPathWidget::validatePath(const QString &path) {
@@ -154,8 +148,6 @@ void InstallPathWidget::validatePath(const QString &path) {
         style()->unpolish(m_statusLabel);
         style()->polish(m_statusLabel);
     }
-
-    emit pathChanged(path);
 }
 
 void InstallPathWidget::startAutoDetection() {
@@ -176,9 +168,9 @@ void InstallPathWidget::onDetectionComplete() {
 
     if (!detectedPath.isEmpty()) {
         setInstallPath(detectedPath);
+    } else {
+        emit gameNotFound();
     }
-
-    emit detectionFinished(detectedPath);
 }
 
 void InstallPathWidget::updateLoadingAnimation() {

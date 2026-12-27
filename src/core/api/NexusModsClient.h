@@ -8,7 +8,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPointer>
-#include <QFile>
+#include "FileDownload.h"
 #include "core/models/NexusFileInfo.h"
 
 /**
@@ -75,27 +75,18 @@ signals:
      */
     void downloadFinished(QString savePath);
     void errorOccurred(QString message);
-    /**
-     * @brief Emitted when the API rate limit is hit; @p secondsUntilReset is the wait time.
-     */
-    void rateLimitExceeded(int secondsUntilReset);
 
 private:
     QNetworkRequest makeRequest(const QUrl &url) const;
-    QString formatNetworkError(const QString &context,
-                              QNetworkReply *reply,
-                              const QByteArray &body) const;
     void saveApiKey();
     void loadApiKey();
-    void handleRateLimitHeaders(QNetworkReply *reply);
 
     QNetworkAccessManager m_nam;
     QPointer<QNetworkReply> m_modInfoReply;
     QPointer<QNetworkReply> m_linkReply;
-    QPointer<QNetworkReply> m_downloadReply;
 
     QString m_apiKey;
-    QFile m_downloadFile;
+    FileDownload m_download;
 
     static constexpr const char* GAME_DOMAIN = "foxhole"; ///< NexusMods game domain slug.
     static constexpr const char* API_BASE = "https://api.nexusmods.com/v1";

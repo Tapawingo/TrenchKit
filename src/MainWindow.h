@@ -14,7 +14,6 @@
 #include "core/api/NexusModsClient.h"
 #include "core/api/NexusModsAuth.h"
 #include "core/api/ItchClient.h"
-#include "core/api/ItchAuth.h"
 #include "core/services/ModUpdateService.h"
 #include "core/services/ItchModUpdateService.h"
 #include "common/modals/ModalManager.h"
@@ -91,14 +90,16 @@ private:
     void setupSettingsOverlay();
     void setupBrowseModsPage();
     void loadSettings();
-    void saveSettings();
     void startUpdateCheck();
     void beginUpdateDownload();
     void showUpdateDialog();
     void closeUpdateDialog();
     QString selectUpdateAssetName() const;
-    void stageUpdate(const QString &archivePath, const QString &version, const QString &updatesDir);
-    void launchUpdater(const QString &stagingDir, const QString &updatesDir);
+    void stageUpdate(const QString &archivePath, const QString &stagingDir, const QString &updatesDir);
+    /// Starts the helper and quits, or reports why it could not be started.
+    void launchUpdater(const QString &newVersionPath, const QString &updatesDir);
+    /// Returns an error message, empty on success. @p newVersionPath is a folder, or the new file for an AppImage.
+    QString startUpdateHelper(const QString &newVersionPath, const QString &updatesDir);
     void showSettingsOverlay();
     void hideSettingsOverlay();
     void showBrowseModsPage();
@@ -106,6 +107,7 @@ private:
     void onSettingsApplied(bool autoCheck);
     QString findProfileImportPath() const;
     void trySyncEnabledMods();
+    void startPendingImport();
 
     Ui::MainWindow *ui;
     InstallPathWidget *m_installPathWidget;
@@ -117,13 +119,11 @@ private:
     QFutureWatcher<bool> *m_modLoadWatcher;
     QFutureWatcher<void> *m_unregisteredModsWatcher;
     QFutureWatcher<QList<ModManager::VerificationIssue>> *m_verificationWatcher = nullptr;
-    QFutureWatcher<void> *m_syncWatcher = nullptr;
     bool m_firstShow = true;
     UpdaterService *m_updater = nullptr;
     NexusModsClient *m_nexusClient = nullptr;
     NexusModsAuth *m_nexusAuth = nullptr;
     ItchClient *m_itchClient = nullptr;
-    ItchAuth *m_itchAuth = nullptr;
     ModUpdateService *m_modUpdateService = nullptr;
     ItchModUpdateService *m_itchUpdateService = nullptr;
     UpdaterService::ReleaseInfo m_updateRelease;
@@ -132,9 +132,8 @@ private:
     CancelTokenPtr m_stageToken;
     bool m_modsLoaded = false;
     bool m_installPathReady = false;
+    QString m_nextInstallPath; ///< Chosen while a scan was running.
     QPointer<QProgressDialog> m_updateDialog;
-    QString m_pendingUpdatePath;
-    qint64 m_pendingUpdateSize = -1;
     QString m_pendingProfileImportPath;
     QWidget *m_settingsPage = nullptr;
     SettingsWidget *m_settingsWidget = nullptr;

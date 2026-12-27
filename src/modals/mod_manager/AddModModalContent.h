@@ -7,9 +7,9 @@
 
 #include "common/modals/BaseModalContent.h"
 #include "core/utils/CancelToken.h"
-#include <functional>
 #include "core/models/ItchUploadInfo.h"
 #include "core/models/NexusFileInfo.h"
+#include "views/mod_manager/ModInstallHelper.h"
 #include <QString>
 #include <QDateTime>
 
@@ -18,7 +18,6 @@ class ModManager;
 class NexusModsClient;
 class NexusModsAuth;
 class ItchClient;
-class ItchAuth;
 class ModalManager;
 class QPushButton;
 class QLabel;
@@ -39,7 +38,6 @@ public:
                                NexusModsClient *nexusClient,
                                NexusModsAuth *nexusAuth,
                                ItchClient *itchClient,
-                               ItchAuth *itchAuth,
                                ModalManager *modalManager,
                                QWidget *parent = nullptr);
 
@@ -57,38 +55,22 @@ protected:
 
 private:
     /**
-     * @brief Aggregated metadata for one pak file queued for installation.
+     * @brief One file queued for installation and what is known about it.
      */
     struct FileToProcess {
         QString filePath;
-        QString nexusModId;
-        QString nexusFileId;
-        QString nexusUrl;
-        QString author;
-        QString description;
-        QString version;
-        QString itchGameId;
-        QString itchUrl;
-        QString itchUploadId;
-        QString customModName;
-        QDateTime uploadDate;
+        ModInstallHelper::Metadata meta;
+        bool downloaded = false; ///< A temporary file of ours, deleted once it has been handled.
     };
 
     void setupUi();
     void retranslateUi();
-    void handleArchiveFile(const FileToProcess &file, bool isBatchProcessing);
-    /// Adds a pak asynchronously and calls @p onDone (unless cancelled) once it has been handled.
-    void handlePakFile(const FileToProcess &file, std::function<void()> onDone);
-    void addPaksSequentially(const QStringList &pakPaths, const FileToProcess &meta, std::function<void()> onDone);
-    void continueBatch();
-    bool isArchiveFile(const QString &filePath) const;
     void startProcessingFiles(const QList<FileToProcess> &files);
 
     ModManager *m_modManager;
     NexusModsClient *m_nexusClient;
     NexusModsAuth *m_nexusAuth;
     ItchClient *m_itchClient;
-    ItchAuth *m_itchAuth;
     ModalManager *m_modalManager;
     QPushButton *m_fromFileButton;
     QPushButton *m_fromNexusButton;
@@ -98,7 +80,6 @@ private:
     QProgressBar *m_processingProgress = nullptr;
     QList<FileToProcess> m_filesToProcess;
     int m_currentFileIndex = 0;
-    bool m_waitingForModal = false;
     bool m_cancelled = false;
     CancelTokenPtr m_activeToken;
 };

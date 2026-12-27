@@ -96,7 +96,23 @@ def make_solid_fixtures():
         f.write(make_rar5_stored("Mods/Fixture.pak", pak, solid=True))
 
 
+def make_unicode_fixtures():
+    """Names with a stated encoding (zip with a non-ASCII name, which sets the UTF-8 flag) and as raw bytes (tar)."""
+    pak = make_pak()
+    for name, label in (("\u041c\u043e\u0434.pak", "cyrillic"), ("J\u00f6rg.pak", "latin")):
+        with zipfile.ZipFile(os.path.join(HERE, f"mod_{label}.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0)), pak, zipfile.ZIP_DEFLATED)
+        with tarfile.open(os.path.join(HERE, f"mod_{label}.tar.gz"), "w:gz", format=tarfile.GNU_FORMAT) as tar:
+            info = tarfile.TarInfo(name)
+            info.size = len(pak)
+            tar.addfile(info, io.BytesIO(pak))
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "unicode":
+        make_unicode_fixtures()
+        return
+
     if len(sys.argv) > 1 and sys.argv[1] == "solid":
         make_solid_fixtures()
         return
@@ -130,6 +146,7 @@ def main():
         with zipfile.ZipFile(os.path.join(HERE, name), "w", method) as z:
             z.writestr(zipfile.ZipInfo("Mods/Fixture.pak", (2020, 1, 1, 0, 0, 0)), pak, method)
 
+    make_unicode_fixtures()
     make_solid_fixtures()
 
     with open(os.path.join(HERE, "not_a_pak.pak"), "wb") as f:
