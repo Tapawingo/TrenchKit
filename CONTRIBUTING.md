@@ -92,6 +92,16 @@ Release notes are generated automatically from merged PRs using [release-drafter
 
 PRs labeled `type: chore`, `type: docs`, or `ignore-changelog` are excluded from the release notes.
 
+A PR normally adds one line: its title. If it needs more, list them in a `## Changelog` section of the PR description, one per line in the title format:
+
+```md
+## Changelog
+- Mod list - Fix list not refreshing after import
+- Updater - Improve error messages
+```
+
+These lines replace the title, and each goes to the section of its verb: `Add` → Added, `Fix` → Fixed, all others → Improved (`Translations - ...` always goes to Translations). Keep it short and combine related changes. The label still decides whether the PR appears at all and which version number comes next.
+
 Each PR should have exactly one `type:` label. `area:` labels (e.g. `area: translations`, `area: ui-ux`) can be added alongside a `type:` label - they don't affect the changelog.
 
 ## Licensing notes

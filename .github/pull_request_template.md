@@ -7,11 +7,21 @@ PR title format: area - verb changes
 
 Verbs: Add, Fix, Improve, Change, Make, Remove
 The title appears directly in the changelog, so keep it clear and concise.
+If you fill in the Changelog section below, its entries are used instead of the title.
 -->
 
 ## What does this PR do?
 
 <!-- Brief description of the change -->
+
+## Changelog
+
+<!--
+Optional. Only for PRs that need more than one changelog line; otherwise remove this section.
+Same format as the title, one entry per line. Combine related changes into one entry.
+- Mod list - Fix list not refreshing after import
+- Updater - Improve error messages
+-->
 
 ## How was it tested?
 
