@@ -136,6 +136,8 @@ set(ENABLE_STATIC ON)
 set(ENABLE_SHARED OFF)
 set(ENABLE_ACL OFF)
 set(ENABLE_XATTR OFF)
+# Debug builds default to -Werror, which newer glibc/gcc trip in this old release.
+set(ENABLE_WERROR OFF)
 # Only archive_static is used. libarchive builds a shared library as well unless told otherwise, and that
 # cannot link the static codec libraries above (liblzma.a is not position independent).
 set(BUILD_SHARED_LIBS OFF)
