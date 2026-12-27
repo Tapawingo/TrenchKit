@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!DOCTYPE TS>
-<TS version="2.1" language="" sourcelanguage="en">
+<TS version="2.1" language="en" sourcelanguage="en">
 <context>
     <name>ActionsWidget</name>
     <message>
@@ -9,6 +9,10 @@
     </message>
     <message>
         <source>Add Mod</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Browse Mods</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -66,11 +70,15 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Select Mod File</source>
+        <source>Select Mod Files</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Mod Files (*.pak *.zip *.rar *.7z *.tar.gz *.tar.bz2 *.tar.xz);;Pak Files (*.pak);;Archive Files (*.zip *.rar *.7z *.tar.gz *.tar.bz2 *.tar.xz);;All Files (*.*)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Unpacking %1...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -136,14 +144,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>No mods metadata file to backup</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Failed to create backup</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Success</source>
         <translation type="unfinished"></translation>
     </message>
@@ -175,13 +175,95 @@ Backed up %2 mod file(s)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Failed to restore backup metadata</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Backup restored successfully
 
 Restored %1 mod file(s)</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>BrowseModsWidget</name>
+    <message>
+        <source>‹ Back to Mods</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>NexusMods</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>itch.io</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>mod %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Mod installed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t look up mod details (%1); installing anyway.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download failed: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Looking up mod details...</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>BrowserWidget</name>
+    <message>
+        <source>Back</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Forward</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Reload</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open in Browser</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading %1: %2 / %3</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading %1: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Downloading %1...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The download was interrupted or failed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 GB</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 MB</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 KB</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 bytes</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -651,6 +733,10 @@ Choose how to proceed:</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Foxhole installation not found. Please check your installation path.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Foxhole executable not found. Please check your installation path.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -692,32 +778,13 @@ Continue?</source>
         <source>Restored %1 mod(s) that were disabled for vanilla gameplay.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Restoring mods...</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
-    <message>
-        <source>Settings</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Close</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Open</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message numerus="yes">
-        <source>%n mod(s) found</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>NonExistent</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>TrenchKit</source>
         <translation type="unfinished"></translation>
@@ -728,10 +795,6 @@ Continue?</source>
     </message>
     <message>
         <source>TrenchKit Started</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>TrenchKit - Foxhole Mod Manager</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -792,6 +855,26 @@ Continue?</source>
     </message>
     <message>
         <source>Install Path Updated</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>All mods verified OK.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Mod issue: %1 — %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Mod Verification</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 mod(s) have missing files:
+
+%2
+
+You may need to re-add these mods.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -859,6 +942,10 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Failed to stage updater helper.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Updater helper was not found.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -887,7 +974,18 @@ Continue?</source>
     </message>
 </context>
 <context>
+    <name>ModEnableProgress</name>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>ModListWidget</name>
+    <message>
+        <source>Error</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message>
         <source>Enable or disable all mods</source>
         <translation type="unfinished"></translation>
@@ -918,6 +1016,14 @@ Continue?</source>
     </message>
     <message>
         <source>Dependency load order incorrect (must load before this mod): %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enabling mods...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Verify all mods</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -968,19 +1074,19 @@ Continue?</source>
         <source>Check for Updates (%1)</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Unpacking %1...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>ModManager</name>
     <message>
         <source>Mod file does not exist: %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Failed to copy mod file to storage</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Mod not found: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -996,10 +1102,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Failed to copy new mod file to storage</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Failed to re-enable mod after replacement</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1012,22 +1114,6 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Failed to %1 mod: %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>enable</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>disable</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Invalid mods metadata format</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Failed to save mods metadata</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1036,7 +1122,85 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>%1 is not a valid .pak file: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Mod already installed: &quot;%1&quot; is already in your mod library.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to copy mod file to storage: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to move mod file into storage.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Mod not found.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The update for &quot;%1&quot; is not a valid .pak file: %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to copy new mod file to storage: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to move new mod file into storage</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not unpack the update: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The update contains several .pak files (%1) and none matches &quot;%2&quot;. Remove the mod and add it again to choose which one to install.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Mod file not found in storage: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to move the mod into the paks folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is still being enabled. Try again once it is done.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to enable mod: %1 (%2)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to rename mod file: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The mod list could not be read: %1
+
+Restore a backup, or repair the file and restart TrenchKit.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to create backup: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to restore backup: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>not every mod could be disabled. Close Foxhole and try again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Pak file missing from storage: %1</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1237,29 +1401,11 @@ Continue?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Premium Required</source>
+        <source>Download Failed</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Direct updates via API require a Nexus Mods Premium account.
-
-Your browser will open to the download page where you can download the file manually.
-
-The update will be installed with existing metadata preserved.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Select Downloaded File</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Please download the file from your browser.
-
-Once the download is complete, click OK to locate the file.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Mod Files (*.pak *.zip *.rar *.7z *.tar.gz *.tar.bz2 *.tar.xz);;Pak Files (*.pak);;Archive Files (*.zip *.rar *.7z *.tar.gz *.tar.bz2 *.tar.xz);;All Files (*.*)</source>
+        <source>That download link is for a different file than the update being installed.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1408,81 +1554,19 @@ If browser doesn&apos;t open, visit:
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Download File %1 of %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Downloading: %1
-
-The browser will open. Please download the file.
-
-Once complete, click OK to locate it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Select Downloaded File</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Please download the file from your browser.
-
-Once the download is complete, click OK to locate the file.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Mod %1 of %2 - %3</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Select Downloaded File - %1</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Mod Files (*.pak *.zip *.rar *.7z *.tar.gz *.tar.bz2 *.tar.xz);;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Pak Files (*.pak);;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Archive Files (*.zip *.rar *.7z *.tar.gz *.tar.bz2 *.tar.xz);;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>All Files (*.*)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Downloaded %1 of %2 files</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Premium Required</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Direct downloads via API require a Nexus Mods Premium account.
-
-Your browser will open for each of the %1 files you selected. Please download each file manually.
-
-You will be prompted to locate each downloaded file.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Direct downloads via API require a Nexus Mods Premium account.
-
-Your browser will open to the download page where you can download the file manually.
-
-The mod will be installed with Nexus metadata for future updates.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Getting download link for file %1 of %2...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Getting download link...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Download Failed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>That download link is for a different file than the one being installed.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1581,9 +1665,21 @@ If browser doesn&apos;t open, visit:
     </message>
 </context>
 <context>
-    <name>NonExistent</name>
+    <name>ProfileManager</name>
     <message>
-        <source>Settings</source>
+        <source>Profile not found.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cannot export profile: mod file missing for &quot;%1&quot;. Try removing and re-adding the mod.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The profiles could not be read: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Profiles were not saved because the stored ones could not be read: %1</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1706,6 +1802,10 @@ Do you want to load the profile anyway with available mods only?</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Loading profile...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Profile &apos;%1&apos; loaded successfully!</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1726,6 +1826,21 @@ Do you want to load the profile anyway with available mods only?</source>
     </message>
     <message>
         <source>Delete Profile</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>QObject</name>
+    <message>
+        <source>Error</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No .pak files found in archive</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to add mod: %1</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1781,6 +1896,10 @@ Do you want to load the profile anyway with available mods only?</source>
     </message>
     <message>
         <source>Browse...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Default: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1957,6 +2076,18 @@ Do you want to load the profile anyway with available mods only?</source>
     </message>
     <message>
         <source>Failed to create Start Menu shortcut.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>An application menu shortcut for TrenchKit already exists.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Application menu shortcut created successfully.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Failed to create application menu shortcut.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

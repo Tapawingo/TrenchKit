@@ -30,7 +30,7 @@ Open the file and change the `language` attribute in the `<TS>` root element:
 
 ```xml
 <!-- Before -->
-<TS version="2.1" language="" sourcelanguage="en">
+<TS version="2.1" language="en" sourcelanguage="en">
 
 <!-- After (example: French) -->
 <TS version="2.1" language="fr" sourcelanguage="en">
